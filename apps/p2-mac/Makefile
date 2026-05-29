@@ -32,7 +32,7 @@ REPO_ROOT = $(abspath $(CHECKOUT)/../..)
 checkout-ready:
 	@test -d "$(REPO_ROOT)/node_modules" && test -d "$(REPO_ROOT)/packages/ai/src/providers/data" || { \
 		echo "$(REPO_ROOT) is not ready to run p2. Run there:"; \
-		echo "  npm install --ignore-scripts && npm run hydrate:model-data"; exit 1; }
+		echo "  pnpm install --ignore-scripts && pnpm run hydrate:model-data"; exit 1; }
 
 run: build checkout-ready
 	mkdir -p -m 700 "$(LOCAL_DATA_DIR)"
@@ -45,7 +45,7 @@ run-radius: build checkout-ready
 # Device-code sign-in to Radius for the radius data directory (PI_RADIUS_GATEWAY picks another gateway).
 radius-login:
 	mkdir -p -m 700 "$(RADIUS_DATA_DIR)"
-	cd "$(CHECKOUT)" && P2_DATA_DIR="$(RADIUS_DATA_DIR)" npm run radius:login
+	cd "$(CHECKOUT)" && P2_DATA_DIR="$(RADIUS_DATA_DIR)" pnpm run radius:login
 
 attach: build
 	@curl -fsS "http://127.0.0.1:$(ATTACH_PORT)/health" >/dev/null || { echo "No p2 answers on 127.0.0.1:$(ATTACH_PORT)"; exit 1; }

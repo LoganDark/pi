@@ -24,22 +24,22 @@ Eval suites and their fixtures live under `evals/`. Image build files live in `d
 The host smoke eval, on-demand documentation audit, and documentation-lift evals need `PI_PROVIDER` and `PI_MODEL`.
 
 ```bash
-PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol npm run eval -w packages/evals
+PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol pnpm -C packages/evals run eval
 ```
 
-That runs the host smoke eval, then the documentation comparison. The documentation audit remains explicit because it scans every documentation page. Extra CLI flags after `--` go to `eval:docs` only.
+That runs the host smoke eval, then the documentation comparison. The documentation audit remains explicit because it scans every documentation page. Extra CLI flags go to `eval:docs` only.
 
 Host smoke only:
 
 ```bash
-PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol npm run eval:host -w packages/evals
+PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol pnpm -C packages/evals run eval:host
 ```
 
 Documentation audit:
 
 ```bash
 PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol \
-  npm run eval:audit -w packages/evals
+  pnpm -C packages/evals run eval:audit
 ```
 
 ## Run documentation comparisons
@@ -47,7 +47,7 @@ PI_PROVIDER=openai-codex PI_MODEL=gpt-5.6-sol \
 From the repository root:
 
 ```bash
-npm run eval:docs -w packages/evals -- \
+pnpm -C packages/evals run eval:docs \
   --provider openai-codex \
   --model gpt-5.6-sol
 ```
@@ -57,7 +57,7 @@ npm run eval:docs -w packages/evals -- \
 The default is one run per variant. Increase repetitions explicitly when measuring stability:
 
 ```bash
-npm run eval:docs -w packages/evals -- \
+pnpm -C packages/evals run eval:docs \
   evals/extensions.docs.eval.ts \
   --runs-per-variant 5
 ```
@@ -65,12 +65,12 @@ npm run eval:docs -w packages/evals -- \
 `PI_EVAL_RUNS_PER_VARIANT=5` is equivalent. Vitest filters are applied during discovery:
 
 ```bash
-npm run eval:docs -w packages/evals -- -t "adds the model"
+pnpm -C packages/evals run eval:docs -t "adds the model"
 ```
 
 The runner:
 
-1. Mounts the repository ephemerally for a Docker build, packs the current workspace packages using the repository's consumer-install machinery, then creates separate `without_docs` and `with_docs` images from the staged runtime.
+1. Mounts the repository ephemerally for a Docker build, packs the current workspace packages with `pnpm pack`, installs them as an npm consumer would, then creates separate `without_docs` and `with_docs` images from the staged runtime.
 2. Discovers the selected cases in both images and requires identical cohorts.
 3. Plans every `(case, variant, model, runNumber)` arm before execution.
 4. Runs each arm in a fresh container. A failed or missing arm is recorded and the planned cohort continues.

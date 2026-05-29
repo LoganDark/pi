@@ -79,7 +79,7 @@ P2MAC_CHECKOUT=~/Development/pi-mono/apps/p2 P2MAC_PORT=8798 P2MAC_DATA_DIR=/tmp
   build/Pi.app/Contents/MacOS/Pi
 ```
 
-Ctrl-C quits it like the Quit command, which also stops its server. A checkout used only for running p2 needs `npm install --ignore-scripts` and `npm run hydrate:model-data` at its root.
+Ctrl-C quits it like the Quit command, which also stops its server. A checkout used only for running p2 needs `pnpm install --ignore-scripts` and `pnpm run hydrate:model-data` at its root.
 
 ## How it works
 

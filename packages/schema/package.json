@@ -28,8 +28,7 @@
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"build": "tsc -p tsconfig.build.json",
 		"test": "vitest --run",
-		"bench": "node --expose-gc test/bench/all.ts",
-		"prepublishOnly": "npm run clean && npm run build"
+		"bench": "node --expose-gc test/bench/all.ts"
 	},
 	"keywords": [
 		"json-schema",

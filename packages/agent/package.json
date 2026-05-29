@@ -19,12 +19,11 @@
 	"scripts": {
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"build": "tsc -p tsconfig.build.json",
-		"test": "vitest --run",
-		"prepublishOnly": "npm run build"
+		"test": "vitest --run"
 	},
 	"dependencies": {
-		"@earendil-works/pi-ai": "1.7.0",
-		"@earendil-works/pi-schema": "1.7.0"
+		"@earendil-works/pi-ai": "workspace:*",
+		"@earendil-works/pi-schema": "workspace:*"
 	},
 	"keywords": [
 		"ai",

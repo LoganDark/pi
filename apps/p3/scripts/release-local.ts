@@ -6,7 +6,7 @@
 // them. pi-env's package ships this system's terminal daemon (its `bin/`): a published one gets every system's from CI
 // (`.github/workflows/env-daemons.yml`), a local release the checkout's build. Then the release test runs against the
 // install, and with `--bench` the bench.
-// Run from the repository root: npm run release:p3:local -- --out /tmp/p3-release [--force] [--skip-test] [--bench]
+// Run from the repository root: pnpm run release:p3:local --out /tmp/p3-release [--force] [--skip-test] [--bench]
 
 import { execFileSync } from "node:child_process";
 import { chmod, copyFile, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 import { terminalDaemon } from "../src/api/v1/terminal-daemon.ts";
 import { buildRelease, P3, REPOSITORY, type WorkspacePackage, workspacePackage } from "./build-release.ts";
 
-const USAGE = `Usage: npm run release:p3:local -- --out <dir> [--force] [--skip-test] [--bench]
+const USAGE = `Usage: pnpm run release:p3:local --out <dir> [--force] [--skip-test] [--bench]
 
   --out <dir>   Where the release goes, outside the repository: tarballs/, install/ (an isolated npm install of
                 p3's tarball) and p3 (a link to the installed command)
@@ -56,7 +56,7 @@ export async function workspaceDependencies(
  */
 function buildPackage(found: WorkspacePackage): void {
 	const script = Object.hasOwn(found.scripts, "build:offline") ? "build:offline" : "build";
-	execFileSync("npm", ["run", script], { cwd: found.directory, stdio: "inherit" });
+	execFileSync("pnpm", ["run", script], { cwd: found.directory, stdio: "inherit" });
 }
 
 /** The package whose `bin/` ships the terminal daemon. */
@@ -127,12 +127,19 @@ function npm(args: readonly string[], cwd: string): string {
 	});
 }
 
-/** Packs the package in `directory` into `tarballs`: its name and its tarball's path. */
+/**
+ * Packs the package in `directory` into `tarballs`: its name and its tarball's path. pnpm packs it, since only pnpm
+ * replaces the `workspace:*` versions of its dependencies with the packed ones.
+ */
 function pack(directory: string, tarballs: string): { readonly name: string; readonly tarball: string } {
-	const [packed] = JSON.parse(npm(["pack", "--json", "--pack-destination", tarballs], directory)) as [
-		{ readonly name: string; readonly filename: string },
-	];
-	return { name: packed.name, tarball: join(tarballs, packed.filename) };
+	const packed = JSON.parse(
+		execFileSync("pnpm", ["pack", "--json", "--pack-destination", tarballs], {
+			cwd: directory,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "inherit"],
+		}),
+	) as { readonly name: string; readonly filename: string };
+	return { name: packed.name, tarball: packed.filename };
 }
 
 /** Runs a script of p3's checkout against the install `install`. */
@@ -182,7 +189,7 @@ if (import.meta.main) {
 	await writeFile(join(install, "package.json"), `${JSON.stringify(consumer, null, "\t")}\n`);
 	npm(["install", "--omit=dev", "--no-audit", "--no-fund"], install);
 	await symlink(join("install", "node_modules", ".bin", "p3"), join(out, "p3"));
-	if (!values["skip-test"]) run(["npm", "run", "test:release"], install);
+	if (!values["skip-test"]) run(["pnpm", "run", "test:release"], install);
 	if (values.bench) {
 		const flags = ["--conditions=source", "--disable-warning=ExperimentalWarning"];
 		for (const bench of ["bench/skeleton.ts", "bench/base.ts"])

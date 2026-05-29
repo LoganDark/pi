@@ -73,17 +73,16 @@
 		"hydrate-model-data": "node catalog/generate.ts --strict --data-only",
 		"generate-model-catalog": "node catalog/generate.ts --strict --json-only --json-output ../../.artifacts/model-catalog",
 		"check:model-data": "node scripts/check-model-data.ts",
-		"build": "npm run generate-models && npm run build:offline",
-		"build:offline": "npm run check:model-data && tsc -p tsconfig.build.json && node ../../scripts/package-files.mjs clean dist/providers/data && node ../../scripts/package-files.mjs copy src/providers/data dist/providers",
-		"test": "vitest --run",
-		"prepublishOnly": "npm run clean && npm run build"
+		"build": "pnpm run generate-models && pnpm run build:offline",
+		"build:offline": "pnpm run check:model-data && tsc -p tsconfig.build.json && node ../../scripts/package-files.mjs clean dist/providers/data && node ../../scripts/package-files.mjs copy src/providers/data dist/providers",
+		"test": "vitest --run"
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "0.129.0",
 		"@aws-sdk/client-bedrock-runtime": "3.1127.0",
 		"@aws-sdk/credential-provider-node": "3.972.82",
-		"@earendil-works/pi-schema": "1.7.0",
-		"@earendil-works/pi-telemetry": "1.7.0",
+		"@earendil-works/pi-schema": "workspace:*",
+		"@earendil-works/pi-telemetry": "workspace:*",
 		"@google/genai": "3.6.1",
 		"@smithy/node-http-handler": "4.12.1",
 		"http-proxy-agent": "9.1.0",

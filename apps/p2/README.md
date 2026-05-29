@@ -14,10 +14,10 @@ locked-down worker on the visitor's machine.
 Requires Node 22.19+ and the monorepo's installed dependencies and model data. From the repository root:
 
 ```sh
-npm install --ignore-scripts
-npm run hydrate:model-data
+pnpm install --ignore-scripts
+pnpm run hydrate:model-data
 cd apps/p2
-npm start
+pnpm start
 ```
 
 Open http://127.0.0.1:8788 and paste the sign-in token the server prints at startup (`p2: sign-in token (…): <token>`).

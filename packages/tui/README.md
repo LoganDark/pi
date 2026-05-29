@@ -933,10 +933,10 @@ node test/chat-simple.ts
 
 ```bash
 # Install dependencies (from monorepo root)
-npm install
+pnpm install
 
 # Run type checking
-npm run check
+pnpm run check
 
 # Run the demo
 node test/chat-simple.ts

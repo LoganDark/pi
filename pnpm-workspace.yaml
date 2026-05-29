@@ -1,0 +1,27 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+  - 'packages/chord/test/examples/61-tutorial'
+  - 'packages/coding-agent/examples/extensions/with-deps'
+  - 'packages/coding-agent/examples/extensions/custom-provider-anthropic'
+  - 'packages/coding-agent/examples/extensions/gondolin'
+
+allowBuilds:
+  '@google/genai': true
+  canvas: true
+  esbuild: true
+  protobufjs: true
+
+# Pin transitive deps (was npm "overrides" in package.json).
+overrides:
+  protobufjs: 7.6.6
+
+# Was `.npmrc`; pnpm only reads registry and auth settings from there.
+saveExact: true
+minimumReleaseAge: 2880
+minimumReleaseAgeExclude:
+  - '@earendil-works/*'
+
+# A flat node_modules without symlinks, as npm lays it out. The repo relies on that layout: build scripts copy files
+# out of the root node_modules, and type checks must be able to name the types of transitive dependencies.
+nodeLinker: hoisted

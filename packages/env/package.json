@@ -25,8 +25,7 @@
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"build": "tsc -p tsconfig.build.json",
 		"build:daemon": "cargo build --manifest-path daemon/Cargo.toml --locked",
-		"test": "vitest --run",
-		"prepublishOnly": "npm run clean && npm run build"
+		"test": "vitest --run"
 	},
 	"keywords": [
 		"durable-execution",
@@ -45,8 +44,8 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.7.0",
-		"@earendil-works/pi-durable": "1.7.0"
+		"@earendil-works/chord": "workspace:*",
+		"@earendil-works/pi-durable": "workspace:*"
 	},
 	"devDependencies": {
 		"vitest": "4.1.12"

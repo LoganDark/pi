@@ -8,8 +8,6 @@
   <a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent"><img alt="npm" src="https://img.shields.io/npm/v/@earendil-works/pi-coding-agent?style=flat-square&logo=npm&logoColor=white" /></a>
 </p>
 
-> New issues and PRs from new contributors are closed automatically. Maintainers review closed submissions daily. See [CONTRIBUTING.md](https://github.com/earendil-works/pi/blob/main/CONTRIBUTING.md).
-
 # Pi
 
 Pi is a minimal, extensible agent harness that you can make your own.
@@ -75,7 +73,7 @@ Clone the repository, install its dependencies, and run Pi from source:
 ```bash
 git clone https://github.com/earendil-works/pi
 cd pi
-npm install --ignore-scripts
+pnpm install --ignore-scripts
 ./pi-test.sh
 ```
 
@@ -84,11 +82,11 @@ npm install --ignore-scripts
 Before submitting changes, run:
 
 ```bash
-npm run check
+pnpm run check
 ./test.sh
 ```
 
-Read [CONTRIBUTING.md](https://github.com/earendil-works/pi/blob/main/CONTRIBUTING.md) before opening an issue or pull request. It defines the contribution gate, issue quality bar, and required checks. Read [AGENTS.md](https://github.com/earendil-works/pi/blob/main/AGENTS.md) for repository-specific implementation, testing, dependency, and release rules.
+Read [AGENTS.md](https://github.com/earendil-works/pi/blob/main/AGENTS.md) for repository-specific implementation, testing, and dependency rules.
 
 ## License
 

@@ -21,8 +21,8 @@ function printHelp() {
   node scripts/profile-coding-agent-node.mjs [options]
 
 Profiles coding-agent startup with the runtime selected below:
-- npm run profile:tui     -> builds packages/coding-agent and profiles TUI startup with Node
-- npm run profile:rpc     -> builds packages/coding-agent and profiles RPC startup with Node
+- pnpm run profile:tui    -> builds packages/coding-agent and profiles TUI startup with Node
+- pnpm run profile:rpc    -> builds packages/coding-agent and profiles RPC startup with Node
 - bun run profile:tui     -> profiles TUI startup from src/cli.ts directly with Bun
 - bun run profile:rpc     -> profiles RPC startup from src/cli.ts directly with Bun
 
@@ -295,26 +295,26 @@ async function runBuild(bundle) {
 		{
 			label: "Dependency build",
 			args: [
+				"--filter",
+				"./packages/tui",
+				"--filter",
+				"./packages/telemetry",
+				"--filter",
+				"./packages/ai",
+				"--filter",
+				"./packages/agent",
 				"run",
 				"build",
-				"--workspace",
-				"packages/tui",
-				"--workspace",
-				"packages/telemetry",
-				"--workspace",
-				"packages/ai",
-				"--workspace",
-				"packages/agent",
 			],
 		},
 		{
 			label: "Coding-agent build",
-			args: ["run", bundle ? "build" : "build:unbundled", "--workspace", "packages/coding-agent"],
+			args: ["--filter", "./packages/coding-agent", "run", bundle ? "build" : "build:unbundled"],
 		},
 	];
 
 	for (const command of commands) {
-		const child = spawn("npm", command.args, {
+		const child = spawn("pnpm", command.args, {
 			cwd: repoRoot,
 			env: process.env,
 			stdio: ["ignore", "pipe", "pipe"],

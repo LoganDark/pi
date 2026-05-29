@@ -52,8 +52,8 @@ git -C "$root" archive HEAD | tar -x -C "$src"
 (
 	cd "$src"
 	export PATH="$node_dir/bin:$PATH"
-	npm ci --omit=dev --ignore-scripts --no-audit --no-fund -w apps/p2
-	npm run hydrate:model-data >/dev/null
+	pnpm install --frozen-lockfile --prod --ignore-scripts --filter 'p2...'
+	pnpm run hydrate:model-data >/dev/null
 )
 
 CONFIG=release ./scripts/build-app.sh
@@ -64,10 +64,12 @@ cp "$node_dir/LICENSE" "$resources/node/LICENSE"
 # The source resolver (apps/p2/src/source-resolver.ts) reads the root tsconfig's paths; packages resolve through it.
 cp "$src/package.json" "$src/tsconfig.json" "$src/tsconfig.base.json" "$resources/p2/"
 cp -R "$src/node_modules" "$resources/p2/node_modules"
-# The workspace packages p2 uses are the ones npm linked: node_modules/@earendil-works/x -> ../../packages/x.
+# The workspace packages p2 uses are the ones pnpm linked: node_modules/@earendil-works/x -> ../../packages/x.
+# Registry packages of the scope are links too, into node_modules/.pnpm: those came along with node_modules.
 for link in "$src"/node_modules/@earendil-works/*; do
 	[ -L "$link" ] || continue
 	package="$(readlink "$link")"
+	case "$package" in ../../*) ;; *) continue ;; esac
 	package="${package#../../}"
 	mkdir -p "$resources/p2/$package"
 	for part in package.json src node_modules; do

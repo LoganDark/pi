@@ -131,7 +131,7 @@
 	"scripts": {
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"build": "tsc -p tsconfig.build.json",
-		"test": "vitest --run && PI_DURABLE_DOCUMENT_RETENTION_MS=0 vitest --run && npm run test:store && npm run test:workers",
+		"test": "vitest --run && PI_DURABLE_DOCUMENT_RETENTION_MS=0 vitest --run && pnpm run test:store && pnpm run test:workers",
 		"test:store": "vitest --run --config vitest.store.config.ts",
 		"test:workers": "vitest --run --config test-workers/vitest.config.ts",
 		"bench:storage": "vitest bench --config vitest.benchmark.config.ts",
@@ -145,8 +145,7 @@
 		"bench:document-append": "node --conditions=source --experimental-strip-types test/document-append-bench.ts",
 		"bench:codemode": "node --conditions=source --experimental-strip-types test/codemode-bench.ts",
 		"bench:observer-heap": "node --conditions=source --experimental-strip-types test/observer-heap-bench.ts",
-		"bench:conversation-view": "node --conditions=source --experimental-strip-types --expose-gc test/conversation-view-bench.ts",
-		"prepublishOnly": "npm run clean && npm run build"
+		"bench:conversation-view": "node --conditions=source --experimental-strip-types --expose-gc test/conversation-view-bench.ts"
 	},
 	"keywords": [
 		"durable-execution",
@@ -165,11 +164,11 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@earendil-works/chord": "1.7.0",
-		"@earendil-works/pi-ai": "1.7.0",
-		"@earendil-works/pi-codemode": "1.7.0",
-		"@earendil-works/pi-schema": "1.7.0",
-		"@earendil-works/pi-telemetry": "1.7.0",
+		"@earendil-works/chord": "workspace:*",
+		"@earendil-works/pi-ai": "workspace:*",
+		"@earendil-works/pi-codemode": "workspace:*",
+		"@earendil-works/pi-schema": "workspace:*",
+		"@earendil-works/pi-telemetry": "workspace:*",
 		"@silvia-odwyer/photon": "0.3.3",
 		"diff": "8.0.4"
 	},

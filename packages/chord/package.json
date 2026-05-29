@@ -149,8 +149,7 @@
 	"scripts": {
 		"clean": "node ../../scripts/package-files.mjs clean dist",
 		"build": "tsc -p tsconfig.build.json",
-		"test": "vitest --run",
-		"prepublishOnly": "npm run clean && npm run build"
+		"test": "vitest --run"
 	},
 	"keywords": [
 		"application",
@@ -170,8 +169,8 @@
 		"node": ">=22.19.0"
 	},
 	"dependencies": {
-		"@earendil-works/pi-schema": "1.7.0",
-		"@earendil-works/pi-telemetry": "1.7.0"
+		"@earendil-works/pi-schema": "workspace:*",
+		"@earendil-works/pi-telemetry": "workspace:*"
 	},
 	"peerDependencies": {
 		"esbuild": "^0.28.2",

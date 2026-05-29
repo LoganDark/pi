@@ -4,9 +4,11 @@ WORKDIR /work
 # /opt/evaluator persist; node_modules and dist created in /repo are discarded.
 RUN --mount=type=bind,source=.,target=/repo,rw \
     --mount=type=cache,target=/root/.npm \
+    --mount=type=cache,target=/root/.local/share/pnpm/store \
     cd /repo \
-    && npm ci --ignore-scripts \
-    && npm run build:offline \
+    && corepack enable pnpm \
+    && pnpm install --frozen-lockfile --ignore-scripts \
+    && pnpm run build:offline \
     && node packages/evals/docker/install-runtime.mjs /opt/evaluator
 
 # Both variants use the same installed runtime. The control removes only the
