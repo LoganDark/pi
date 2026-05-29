@@ -214,6 +214,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			};
 			const ensureTextBlock = () => {
 				if (!textBlock) {
+					thinkingBlock = null;
 					textBlock = { type: "text", text: "" };
 					blocks.push(textBlock);
 					stream.push({ type: "text_start", contentIndex: getContentIndex(textBlock), partial: output });
@@ -222,6 +223,7 @@ export const streamOpenAICompletions: StreamFunction<"openai-completions", OpenA
 			};
 			const ensureThinkingBlock = (thinkingSignature: string) => {
 				if (!thinkingBlock) {
+					textBlock = null;
 					thinkingBlock = {
 						type: "thinking",
 						thinking: "",
