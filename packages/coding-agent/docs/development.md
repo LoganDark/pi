@@ -7,8 +7,8 @@ See [AGENTS.md](https://github.com/earendil-works/pi-mono/blob/main/AGENTS.md) f
 ```bash
 git clone https://github.com/earendil-works/pi-mono
 cd pi-mono
-npm install
-npm run build
+pnpm install
+pnpm run build
 ```
 
 Run from source:
@@ -56,8 +56,8 @@ Never use `__dirname` directly for package assets.
 
 ```bash
 ./test.sh                         # Run non-LLM tests (no API keys needed)
-npm test                          # Run all tests
-npm test -- test/specific.test.ts # Run specific test
+pnpm test                         # Run all tests
+pnpm test -- test/specific.test.ts # Run specific test
 ```
 
 ## Project Structure

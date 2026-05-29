@@ -1,0 +1,20 @@
+packages:
+  - 'packages/*'
+  - 'packages/coding-agent/examples/extensions/with-deps'
+  - 'packages/coding-agent/examples/extensions/custom-provider-anthropic'
+  - 'packages/coding-agent/examples/extensions/custom-provider-gitlab-duo'
+  - 'packages/coding-agent/examples/extensions/sandbox'
+
+allowBuilds:
+  '@google/genai': true
+  canvas: true
+  esbuild: true
+  protobufjs: true
+
+# Pin transitive deps (was npm "overrides" in package.json).
+overrides:
+  rimraf: 6.1.2
+  gaxios>rimraf: 6.1.2
+
+hoistWorkspacePackages: true
+shamefullyHoist: true
