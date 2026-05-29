@@ -1,4 +1,4 @@
-import { spawnSync } from "child_process";
+import { type ExecFileException, execFile, spawnSync } from "child_process";
 import { existsSync, type FSWatcher, readFileSync, type Stats, statSync, unwatchFile, watchFile } from "fs";
 import { dirname, join, resolve } from "path";
 import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, watchWithErrorHandler } from "../utils/fs-watch.ts";
@@ -47,7 +47,7 @@ function findGitPaths(cwd: string): GitPaths | null {
 	}
 }
 
-/** Ask git for the current branch. Returns null on detached HEAD or if git is unavailable. */
+/** Ask git for the current branch synchronously. Returns null on detached HEAD or if git is unavailable. */
 function resolveBranchWithGitSync(repoDir: string): string | null {
 	const result = spawnSync("git", ["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"], {
 		cwd: repoDir,
@@ -56,6 +56,28 @@ function resolveBranchWithGitSync(repoDir: string): string | null {
 	});
 	const branch = result.status === 0 ? result.stdout.trim() : "";
 	return branch || null;
+}
+
+/** Ask git for the current branch asynchronously. Returns null on detached HEAD or if git is unavailable. */
+function resolveBranchWithGitAsync(repoDir: string): Promise<string | null> {
+	return new Promise((resolvePromise) => {
+		execFile(
+			"git",
+			["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"],
+			{
+				cwd: repoDir,
+				encoding: "utf8",
+			},
+			(error: ExecFileException | null, stdout: string) => {
+				if (error) {
+					resolvePromise(null);
+					return;
+				}
+				const branch = stdout.trim();
+				resolvePromise(branch || null);
+			},
+		);
+	});
 }
 
 /**
@@ -68,6 +90,8 @@ export interface VcsProvider {
 	name: string;
 	/** Return a display string for the VCS state at `dir`, or null if this provider doesn't apply. */
 	detect(dir: string): string | null;
+	/** Optional async detection for watch-triggered refreshes. Falls back to detect() if not provided. */
+	detectAsync?(dir: string): Promise<string | null>;
 	/** Optional: start watching for changes. Returns a dispose function. */
 	watch?(dir: string, onChange: () => void): { dispose(): void };
 }
@@ -234,7 +258,7 @@ export class FooterDataProvider {
 
 		this.refreshInFlight = true;
 		try {
-			const nextBranch = this.resolveBranchSync();
+			const nextBranch = await this.resolveBranchAsync();
 			if (this.disposed) return;
 			if (this.cachedBranch !== undefined && this.cachedBranch !== nextBranch) {
 				this.cachedBranch = nextBranch;
@@ -248,6 +272,34 @@ export class FooterDataProvider {
 				this.refreshPending = false;
 				this.scheduleRefresh();
 			}
+		}
+	}
+
+	private async resolveBranchAsync(): Promise<string | null> {
+		for (const provider of this.customProviders) {
+			try {
+				const result = provider.detectAsync ? await provider.detectAsync(this.cwd) : provider.detect(this.cwd);
+				if (result !== null) return result;
+			} catch {
+				// ignore errors from custom providers
+			}
+		}
+		return this.resolveGitBranchAsync();
+	}
+
+	private async resolveGitBranchAsync(): Promise<string | null> {
+		try {
+			if (!this.gitPaths) return null;
+			const content = readFileSync(this.gitPaths.headPath, "utf8").trim();
+			if (content.startsWith("ref: refs/heads/")) {
+				const branch = content.slice(16);
+				return branch === ".invalid"
+					? ((await resolveBranchWithGitAsync(this.gitPaths.repoDir)) ?? "detached")
+					: branch;
+			}
+			return "detached";
+		} catch {
+			return null;
 		}
 	}
 

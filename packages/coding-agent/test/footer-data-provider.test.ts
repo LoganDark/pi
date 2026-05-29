@@ -175,13 +175,15 @@ describe("FooterDataProvider reftable branch detection", () => {
 		try {
 			expect(provider.getVcsMessage()).toBe("main");
 			vi.mocked(spawnSync).mockClear();
+			vi.mocked(execFile).mockClear();
 			const onBranchChange = vi.fn();
 			provider.onBranchChange(onBranchChange);
 
 			writeFileSync(join(reftableDir, "tables.list"), "1\n");
-			await waitFor(() => vi.mocked(spawnSync).mock.calls.length >= 1);
+			await waitFor(() => vi.mocked(execFile).mock.calls.length === 1);
 
-			expect(vi.mocked(spawnSync)).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(spawnSync)).not.toHaveBeenCalled();
 			expect(provider.getVcsMessage()).toBe("main");
 			expect(onBranchChange).not.toHaveBeenCalled();
 		} finally {
@@ -196,15 +198,15 @@ describe("FooterDataProvider reftable branch detection", () => {
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
 			expect(provider.getVcsMessage()).toBe("main");
-			vi.mocked(spawnSync).mockClear();
+			vi.mocked(execFile).mockClear();
 
 			writeFileSync(join(reftableDir, "tables.list"), "1\n");
 			writeFileSync(join(reftableDir, "tables.list"), "2\n");
 			writeFileSync(join(reftableDir, "tables.list"), "3\n");
-			await waitFor(() => vi.mocked(spawnSync).mock.calls.length >= 1);
+			await waitFor(() => vi.mocked(execFile).mock.calls.length === 1);
 			await new Promise((resolve) => setTimeout(resolve, 650));
 
-			expect(vi.mocked(spawnSync)).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1);
 		} finally {
 			provider.dispose();
 		}
@@ -218,15 +220,16 @@ describe("FooterDataProvider reftable branch detection", () => {
 		try {
 			expect(provider.getVcsMessage()).toBe("main");
 			vi.mocked(spawnSync).mockClear();
+			vi.mocked(execFile).mockClear();
 			resolvedBranch = "foo";
 			const onBranchChange = vi.fn();
 			provider.onBranchChange(onBranchChange);
 
 			writeFileSync(join(reftableDir, "tables.list"), "1\n");
-			await waitFor(() => vi.mocked(spawnSync).mock.calls.length >= 1);
+			await waitFor(() => vi.mocked(execFile).mock.calls.length === 1);
 			await waitFor(() => provider.getVcsMessage() === "foo");
 
-			expect(vi.mocked(spawnSync)).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1);
 			expect(provider.getVcsMessage()).toBe("foo");
 			expect(onBranchChange).toHaveBeenCalledTimes(1);
 		} finally {
