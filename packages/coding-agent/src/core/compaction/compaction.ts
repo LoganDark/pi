@@ -102,7 +102,8 @@ function getMessageFromEntryForCompaction(entry: SessionEntry): AgentMessage | u
 /** Result from compact() - SessionManager adds uuid/parentUuid when saving */
 export interface CompactionResult<T = unknown> {
 	summary: string;
-	firstKeptEntryId: string;
+	/** null means nothing kept from before the compaction — all entries summarized */
+	firstKeptEntryId: string | null;
 	tokensBefore: number;
 	estimatedTokensAfter?: number;
 	/** Extension-specific data (e.g., ArtifactIndex, version markers for structured compaction) */
@@ -627,8 +628,8 @@ export async function generateSummary(
 // ============================================================================
 
 export interface CompactionPreparation {
-	/** UUID of first entry to keep */
-	firstKeptEntryId: string;
+	/** UUID of first entry to keep, or null to keep nothing from before the compaction */
+	firstKeptEntryId: string | null;
 	/** Messages that will be summarized and discarded */
 	messagesToSummarize: AgentMessage[];
 	/** Messages that will be turned into turn prefix summary (if splitting) */
@@ -647,6 +648,7 @@ export interface CompactionPreparation {
 export function prepareCompaction(
 	pathEntries: SessionEntry[],
 	settings: CompactionSettings,
+	forceFull?: boolean,
 ): CompactionPreparation | undefined {
 	if (pathEntries.length > 0 && pathEntries[pathEntries.length - 1].type === "compaction") {
 		return undefined;
@@ -674,13 +676,6 @@ export function prepareCompaction(
 
 	const cutPoint = findCutPoint(pathEntries, boundaryStart, boundaryEnd, settings.keepRecentTokens);
 
-	// Get UUID of first kept entry
-	const firstKeptEntry = pathEntries[cutPoint.firstKeptEntryIndex];
-	if (!firstKeptEntry?.id) {
-		return undefined; // Session needs migration
-	}
-	const firstKeptEntryId = firstKeptEntry.id;
-
 	const historyEnd = cutPoint.isSplitTurn ? cutPoint.turnStartIndex : cutPoint.firstKeptEntryIndex;
 
 	// Messages to summarize (will be discarded after summary)
@@ -699,9 +694,43 @@ export function prepareCompaction(
 		}
 	}
 
+	// Edge case: everything fits within keepRecentTokens so findCutPoint
+	// returns firstKeptEntryIndex === boundaryStart ("keep everything").
+	// When forceFull is set (manual /compact or overflow auto-compaction),
+	// summarize all entries and keep nothing so context can be recovered.
 	if (messagesToSummarize.length === 0 && turnPrefixMessages.length === 0) {
-		return undefined;
+		if (!forceFull) {
+			return undefined;
+		}
+		for (let i = boundaryStart; i < boundaryEnd; i++) {
+			const msg = getMessageFromEntryForCompaction(pathEntries[i]);
+			if (msg) messagesToSummarize.push(msg);
+		}
+
+		if (messagesToSummarize.length === 0) {
+			return undefined; // Truly nothing to compact
+		}
+
+		const fileOps = extractFileOperations(messagesToSummarize, pathEntries, prevCompactionIndex);
+
+		return {
+			firstKeptEntryId: null,
+			messagesToSummarize,
+			turnPrefixMessages: [],
+			isSplitTurn: false,
+			tokensBefore,
+			previousSummary,
+			fileOps,
+			settings,
+		};
 	}
+
+	// Get UUID of first kept entry
+	const firstKeptEntry = pathEntries[cutPoint.firstKeptEntryIndex];
+	if (!firstKeptEntry?.id) {
+		return undefined; // Session needs migration
+	}
+	const firstKeptEntryId = firstKeptEntry.id;
 
 	// Extract file operations from messages and previous compaction
 	const fileOps = extractFileOperations(messagesToSummarize, pathEntries, prevCompactionIndex);
@@ -829,7 +858,7 @@ export async function compact(
 	const { readFiles, modifiedFiles } = computeFileLists(fileOps);
 	summary += formatFileOperations(readFiles, modifiedFiles);
 
-	if (!firstKeptEntryId) {
+	if (typeof firstKeptEntryId === "string" && !firstKeptEntryId) {
 		throw new Error("First kept entry has no UUID - session may need migration");
 	}
 
