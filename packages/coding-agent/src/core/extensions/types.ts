@@ -63,7 +63,7 @@ import type { CacheWarmingDecisionEvent, CacheWarmingDecisionEventResult } from 
 import type { CompactionPreparation, CompactionResult } from "../compaction/index.ts";
 import type { EventBus } from "../event-bus.ts";
 import type { ExecOptions, ExecResult } from "../exec.ts";
-import type { ReadonlyFooterDataProvider } from "../footer-data-provider.ts";
+import type { ReadonlyFooterDataProvider, VcsProvider } from "../footer-data-provider.ts";
 import type { KeybindingsManager } from "../keybindings.ts";
 import type { McpServerConfig, McpServerRegistry, RegisteredMcpServer } from "../mcp-servers.ts";
 import type { CustomMessage } from "../messages.ts";
@@ -212,10 +212,16 @@ export interface ExtensionUIContext {
 		options?: ExtensionWidgetOptions,
 	): void;
 
+	/** Register a VCS provider for branch/change detection in the footer. Custom providers are tried before git. */
+	registerVcsProvider(provider: VcsProvider): void;
+
+	/** Unregister a previously registered VCS provider by name. */
+	unregisterVcsProvider(name: string): void;
+
 	/** Set a custom footer component, or undefined to restore the built-in footer.
 	 *
 	 * The factory receives a FooterDataProvider for data not otherwise accessible:
-	 * git branch and extension statuses from setStatus(). Context usage is on
+	 * VCS message and extension statuses from setStatus(). Context usage is on
 	 * ctx.getContextUsage(), token stats on ctx.sessionManager.getEntries(), model info on ctx.model.
 	 */
 	setFooter(

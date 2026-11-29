@@ -1,7 +1,7 @@
 import { type ExecFileException, execFile, spawnSync } from "child_process";
 import { existsSync, type FSWatcher, readFileSync, type Stats, statSync, unwatchFile, watchFile } from "fs";
 import { dirname, join, resolve } from "path";
-import { closeWatcher, FS_WATCH_RETRY_DELAY_MS, watchWithErrorHandler } from "../utils/fs-watch.ts";
+import { closeWatcher, createWatchRetry, watchWithErrorHandler } from "../utils/fs-watch.ts";
 import { isWSL } from "../utils/wsl.ts";
 
 export type GitPaths = {
@@ -90,7 +90,26 @@ function shouldPollGitHead(repoDir: string): boolean {
 }
 
 /**
- * Provides git branch and extension statuses - data not otherwise accessible to extensions.
+ * A VCS provider registered by an extension.
+ * Providers are tried in registration order; the first non-null detect() result wins.
+ * The built-in git detection runs last.
+ */
+export interface VcsProvider {
+	/** Unique name, e.g. "jj" */
+	name: string;
+	/** Return a display string for the VCS state at `cwd`, or null if this provider doesn't apply. */
+	detect(cwd: string): string | null;
+	/** Optional async detection for watch-triggered refreshes. Falls back to detect() if not provided. */
+	detectAsync?(cwd: string): Promise<string | null>;
+	/**
+	 * Optional: start watching for changes. Returns a dispose function, or null if there is nothing to watch.
+	 * Retried every 5 seconds if it throws.
+	 */
+	watch?(cwd: string, onChange: () => void): { dispose(): void } | null;
+}
+
+/**
+ * Provides VCS message and extension statuses - data not otherwise accessible to extensions.
  * Context usage on ctx.getContextUsage(), token stats on ctx.sessionManager.getEntries(), model info on ctx.model.
  */
 export class FooterDataProvider {
@@ -98,7 +117,8 @@ export class FooterDataProvider {
 	private static readonly WATCH_DEBOUNCE_MS = 500;
 
 	private extensionStatuses = new Map<string, string>();
-	private cachedBranch: string | null | undefined = undefined;
+	private cachedVcsMessage: string | null | undefined = undefined;
+	private vcsMessageGeneration = 0;
 	private gitPaths: GitPaths | null | undefined = undefined;
 	private headWatcher: FSWatcher | null = null;
 	private headWatchFilePath: string | null = null;
@@ -106,13 +126,17 @@ export class FooterDataProvider {
 	private reftableWatcher: FSWatcher | null = null;
 	private reftableTablesListWatcher: FSWatcher | null = null;
 	private reftableTablesListPath: string | null = null;
-	private branchChangeCallbacks = new Set<() => void>();
+	private vcsMessageChangeCallbacks = new Set<() => void>();
 	private availableProviderCount = 0;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
-	private gitWatcherRetryTimer: ReturnType<typeof setTimeout> | null = null;
+	private gitWatcherRetry = createWatchRetry(() => this.setupGitWatcher());
 	private refreshInFlight = false;
 	private refreshPending = false;
 	private disposed = false;
+	private vcsProviders: VcsProvider[] = [];
+	private vcsProviderWatches = new Map<VcsProvider, { dispose(): void }>();
+	private failedVcsProviderWatches = new Set<VcsProvider>();
+	private vcsProviderWatchRetry = createWatchRetry(() => this.retryVcsProviderWatches());
 
 	constructor(cwd: string) {
 		this.cwd = cwd;
@@ -120,12 +144,34 @@ export class FooterDataProvider {
 		this.setupGitWatcher();
 	}
 
-	/** Current git branch, null if not in repo, "detached" if detached HEAD */
-	getGitBranch(): string | null {
-		if (this.cachedBranch === undefined) {
-			this.cachedBranch = this.resolveGitBranchSync();
+	/** Register a VCS provider. Custom providers are tried before git. */
+	registerVcsProvider(provider: VcsProvider): void {
+		this.removeVcsProvider(provider.name);
+		this.vcsProviders.push(provider);
+		this.watchVcsProvider(provider);
+		this.invalidateVcsMessage();
+	}
+
+	/** Unregister a previously registered VCS provider by name. */
+	unregisterVcsProvider(name: string): void {
+		if (!this.removeVcsProvider(name)) return;
+		this.invalidateVcsMessage();
+	}
+
+	/** Internal: clear VCS providers */
+	clearVcsProviders(): void {
+		if (this.vcsProviders.length === 0) return;
+		this.clearVcsProviderWatches();
+		this.vcsProviders = [];
+		this.invalidateVcsMessage();
+	}
+
+	/** Current VCS display string, null if no VCS detected. May be branch name, change ID, "detached", etc. */
+	getVcsMessage(): string | null {
+		if (this.cachedVcsMessage === undefined) {
+			this.cachedVcsMessage = this.resolveVcsMessageSync();
 		}
-		return this.cachedBranch;
+		return this.cachedVcsMessage;
 	}
 
 	/** Extension status texts set via ctx.ui.setStatus() */
@@ -133,10 +179,10 @@ export class FooterDataProvider {
 		return this.extensionStatuses;
 	}
 
-	/** Subscribe to git branch changes. Returns unsubscribe function. */
-	onBranchChange(callback: () => void): () => void {
-		this.branchChangeCallbacks.add(callback);
-		return () => this.branchChangeCallbacks.delete(callback);
+	/** Subscribe to VCS message changes. Returns unsubscribe function. */
+	onVcsMessageChange(callback: () => void): () => void {
+		this.vcsMessageChangeCallbacks.add(callback);
+		return () => this.vcsMessageChangeCallbacks.delete(callback);
 	}
 
 	/** Internal: set extension status */
@@ -174,10 +220,11 @@ export class FooterDataProvider {
 			this.refreshTimer = null;
 		}
 		this.clearGitWatchers();
-		this.cachedBranch = undefined;
+		this.clearVcsProviderWatches();
 		this.gitPaths = findGitPaths(cwd);
 		this.setupGitWatcher();
-		this.notifyBranchChange();
+		for (const provider of this.vcsProviders) this.watchVcsProvider(provider);
+		this.invalidateVcsMessage();
 	}
 
 	/** Internal: cleanup */
@@ -188,11 +235,20 @@ export class FooterDataProvider {
 			this.refreshTimer = null;
 		}
 		this.clearGitWatchers();
-		this.branchChangeCallbacks.clear();
+		this.clearVcsProviderWatches();
+		this.vcsMessageChangeCallbacks.clear();
 	}
 
-	private notifyBranchChange(): void {
-		for (const cb of this.branchChangeCallbacks) cb();
+	private notifyVcsMessageChange(): void {
+		for (const cb of this.vcsMessageChangeCallbacks) cb();
+	}
+
+	private invalidateVcsMessage(): void {
+		this.cachedVcsMessage = undefined;
+		this.vcsMessageGeneration++;
+		this.refreshInFlight = false;
+		this.refreshPending = false;
+		this.notifyVcsMessageChange();
 	}
 
 	private scheduleRefresh(): void {
@@ -203,11 +259,11 @@ export class FooterDataProvider {
 		}
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = null;
-			void this.refreshGitBranchAsync();
+			void this.refreshVcsMessageAsync();
 		}, FooterDataProvider.WATCH_DEBOUNCE_MS);
 	}
 
-	private async refreshGitBranchAsync(): Promise<void> {
+	private async refreshVcsMessageAsync(): Promise<void> {
 		if (this.disposed) return;
 		if (this.refreshInFlight) {
 			this.refreshPending = true;
@@ -215,22 +271,102 @@ export class FooterDataProvider {
 		}
 
 		this.refreshInFlight = true;
+		const generation = this.vcsMessageGeneration;
 		try {
-			const nextBranch = await this.resolveGitBranchAsync();
+			const nextVcsMessage = await this.resolveVcsMessageAsync();
 			if (this.disposed) return;
-			if (this.cachedBranch !== undefined && this.cachedBranch !== nextBranch) {
-				this.cachedBranch = nextBranch;
-				this.notifyBranchChange();
+			// Stale: providers or cwd changed during the refresh
+			if (generation !== this.vcsMessageGeneration) return;
+			if (this.cachedVcsMessage !== undefined && this.cachedVcsMessage !== nextVcsMessage) {
+				this.cachedVcsMessage = nextVcsMessage;
+				this.notifyVcsMessageChange();
 				return;
 			}
-			this.cachedBranch = nextBranch;
+			this.cachedVcsMessage = nextVcsMessage;
 		} finally {
-			this.refreshInFlight = false;
-			if (this.refreshPending && !this.disposed) {
-				this.refreshPending = false;
-				this.scheduleRefresh();
+			// A stale refresh must not touch the state of a newer one
+			if (generation === this.vcsMessageGeneration) {
+				this.refreshInFlight = false;
+				if (this.refreshPending && !this.disposed) {
+					this.refreshPending = false;
+					this.scheduleRefresh();
+				}
 			}
 		}
+	}
+
+	private resolveVcsMessageSync(): string | null {
+		for (const provider of this.vcsProviders) {
+			try {
+				const message = provider.detect(this.cwd);
+				// Untyped extensions may return undefined
+				if (message != null) return message;
+			} catch {
+				// ignore errors from custom providers
+			}
+		}
+		return this.resolveGitBranchSync();
+	}
+
+	private async resolveVcsMessageAsync(): Promise<string | null> {
+		const generation = this.vcsMessageGeneration;
+		for (const provider of this.vcsProviders) {
+			let message: string | null | undefined;
+			try {
+				message = provider.detectAsync ? await provider.detectAsync(this.cwd) : provider.detect(this.cwd);
+			} catch {
+				// ignore errors from custom providers
+			}
+			// Stale: stop calling providers, the caller discards the result
+			if (generation !== this.vcsMessageGeneration) return null;
+			if (message != null) return message;
+		}
+		return this.resolveGitBranchAsync();
+	}
+
+	private removeVcsProvider(name: string): boolean {
+		const index = this.vcsProviders.findIndex((provider) => provider.name === name);
+		if (index < 0) return false;
+		const [provider] = this.vcsProviders.splice(index, 1);
+		this.unwatchVcsProvider(provider);
+		return true;
+	}
+
+	private watchVcsProvider(provider: VcsProvider): void {
+		if (!provider.watch) return;
+		try {
+			const watch = provider.watch(this.cwd, () => this.scheduleRefresh());
+			this.failedVcsProviderWatches.delete(provider);
+			// Untyped extensions may return undefined
+			if (watch != null) this.vcsProviderWatches.set(provider, watch);
+		} catch {
+			this.failedVcsProviderWatches.add(provider);
+			if (!this.disposed) this.vcsProviderWatchRetry.schedule();
+		}
+	}
+
+	private retryVcsProviderWatches(): void {
+		for (const provider of this.failedVcsProviderWatches) {
+			this.watchVcsProvider(provider);
+			if (this.vcsProviderWatches.has(provider)) this.scheduleRefresh();
+		}
+	}
+
+	private unwatchVcsProvider(provider: VcsProvider): void {
+		this.failedVcsProviderWatches.delete(provider);
+		const watch = this.vcsProviderWatches.get(provider);
+		if (!watch) return;
+		this.vcsProviderWatches.delete(provider);
+		try {
+			watch.dispose();
+		} catch {
+			// ignore errors during cleanup
+		}
+	}
+
+	private clearVcsProviderWatches(): void {
+		for (const provider of this.vcsProviders) this.unwatchVcsProvider(provider);
+		this.vcsProviderWatchRetry.cancel();
 	}
 
 	private resolveGitBranchSync(): string | null {
@@ -279,26 +415,12 @@ export class FooterDataProvider {
 			unwatchFile(this.reftableTablesListPath);
 			this.reftableTablesListPath = null;
 		}
-		if (this.gitWatcherRetryTimer) {
-			clearTimeout(this.gitWatcherRetryTimer);
-			this.gitWatcherRetryTimer = null;
-		}
-	}
-
-	private scheduleGitWatcherRetry(): void {
-		if (this.disposed || this.gitWatcherRetryTimer) {
-			return;
-		}
-
-		this.gitWatcherRetryTimer = setTimeout(() => {
-			this.gitWatcherRetryTimer = null;
-			this.setupGitWatcher();
-		}, FS_WATCH_RETRY_DELAY_MS);
+		this.gitWatcherRetry.cancel();
 	}
 
 	private handleGitWatcherError(): void {
 		this.clearGitWatchers();
-		this.scheduleGitWatcherRetry();
+		if (!this.disposed) this.gitWatcherRetry.schedule();
 	}
 
 	private setupGitWatcher(): void {
@@ -381,5 +503,5 @@ export class FooterDataProvider {
 /** Read-only view for extensions - excludes setExtensionStatus, setAvailableProviderCount and dispose */
 export type ReadonlyFooterDataProvider = Pick<
 	FooterDataProvider,
-	"getGitBranch" | "getExtensionStatuses" | "getAvailableProviderCount" | "onBranchChange"
+	"getVcsMessage" | "getExtensionStatuses" | "getAvailableProviderCount" | "onVcsMessageChange"
 >;

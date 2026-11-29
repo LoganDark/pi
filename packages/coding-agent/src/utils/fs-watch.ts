@@ -14,6 +14,24 @@ export function closeWatcher(watcher: FSWatcher | null | undefined): void {
 	}
 }
 
+/** Runs `retry` FS_WATCH_RETRY_DELAY_MS after schedule(). Further schedule() calls while waiting are ignored. */
+export function createWatchRetry(retry: () => void): { schedule(): void; cancel(): void } {
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	return {
+		schedule() {
+			if (timer) return;
+			timer = setTimeout(() => {
+				timer = null;
+				retry();
+			}, FS_WATCH_RETRY_DELAY_MS);
+		},
+		cancel() {
+			if (timer) clearTimeout(timer);
+			timer = null;
+		},
+	};
+}
+
 export function watchWithErrorHandler(
 	path: string,
 	listener: WatchListener<string>,

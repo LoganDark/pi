@@ -2933,12 +2933,31 @@ ctx.ui.setWidget("my-widget", (tui, theme) => new Text(theme.fg("accent", "Custo
 ctx.ui.setWidget("my-widget", undefined);  // Clear
 
 // Custom footer (replaces built-in footer entirely)
-// footerData provides the git branch and extension statuses from setStatus()
+// footerData provides the VCS message and extension statuses from setStatus()
 ctx.ui.setFooter((tui, theme, footerData) => ({
   render(width) { return [theme.fg("dim", "Custom footer")]; },
   invalidate() {},
 }));
 ctx.ui.setFooter(undefined);  // Restore built-in footer
+
+// VCS provider for the footer (tried before git)
+ctx.ui.registerVcsProvider({
+  name: "my-vcs",
+  // cwd may be a subdirectory of the repo
+  detect(cwd) {
+    const root = findMyVcsRoot(cwd);
+    return root ? readMyVcsChangeId(root) : null;
+  },
+  // Call onChange when the state changes; without watch() the message only refreshes when git's HEAD changes
+  // Return null if there is no repo to watch; if watch() throws, it is retried every 5 seconds
+  watch(cwd, onChange) {
+    const root = findMyVcsRoot(cwd);
+    if (!root) return null;
+    const watcher = fs.watch(join(root, ".my-vcs"), onChange);
+    return { dispose: () => watcher.close() };
+  },
+});
+ctx.ui.unregisterVcsProvider("my-vcs");
 
 // Custom header shown at startup above the chat
 ctx.ui.setHeader((tui, theme) => new Text(theme.fg("accent", "my-project"), 0, 0));

@@ -83,6 +83,29 @@ function emitReftableChange(provider: FooterDataProvider): void {
 	reftableWatcher?.emit("change", "change", "tables.list");
 }
 
+/** A provider whose detectAsync() stays pending until finishDetect() is called. */
+function createSlowVcsProvider(name = "slow") {
+	const slow = {
+		reportChange: () => {},
+		finishDetect: () => {},
+		provider: {
+			name,
+			detect: (cwd: string) => cwd,
+			detectAsync: vi.fn(
+				(cwd: string) =>
+					new Promise<string | null>((resolve) => {
+						slow.finishDetect = () => resolve(cwd);
+					}),
+			),
+			watch: (_cwd: string, onChange: () => void) => {
+				slow.reportChange = onChange;
+				return { dispose: () => {} };
+			},
+		},
+	};
+	return slow;
+}
+
 async function waitFor(condition: () => boolean, timeoutMs = 3000): Promise<void> {
 	const startedAt = Date.now();
 	while (!condition()) {
@@ -120,7 +143,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(nestedDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
 			expect(vi.mocked(spawnSync)).not.toHaveBeenCalled();
 		} finally {
 			provider.dispose();
@@ -133,7 +156,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(repoDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
 			expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(
 				"git",
 				["--no-optional-locks", "symbolic-ref", "--quiet", "--short", "HEAD"],
@@ -154,7 +177,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
 		} finally {
 			provider.dispose();
 		}
@@ -167,7 +190,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(repoDir);
 		try {
-			expect(provider.getGitBranch()).toBe("detached");
+			expect(provider.getVcsMessage()).toBe("detached");
 		} finally {
 			provider.dispose();
 		}
@@ -181,18 +204,18 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
 			vi.mocked(spawnSync).mockClear();
-			const onBranchChange = vi.fn();
-			provider.onBranchChange(onBranchChange);
+			const onVcsMessageChange = vi.fn();
+			provider.onVcsMessageChange(onVcsMessageChange);
 
 			emitReftableChange(provider);
 			await vi.advanceTimersByTimeAsync(501);
 
 			expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1);
 			expect(vi.mocked(spawnSync)).not.toHaveBeenCalled();
-			expect(provider.getGitBranch()).toBe("main");
-			expect(onBranchChange).not.toHaveBeenCalled();
+			expect(provider.getVcsMessage()).toBe("main");
+			expect(onVcsMessageChange).not.toHaveBeenCalled();
 		} finally {
 			provider.dispose();
 			vi.useRealTimers();
@@ -206,7 +229,7 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
 			vi.mocked(execFile).mockClear();
 
 			emitReftableChange(provider);
@@ -230,19 +253,19 @@ describe("FooterDataProvider reftable branch detection", () => {
 
 		const provider = new FooterDataProvider(worktreeDir);
 		try {
-			expect(provider.getGitBranch()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
 			resolvedBranch = "foo";
-			const onBranchChange = vi.fn();
-			provider.onBranchChange(onBranchChange);
+			const onVcsMessageChange = vi.fn();
+			provider.onVcsMessageChange(onVcsMessageChange);
 
 			writeFileSync(join(reftableDir, "tables.list"), "1\n");
 			// Real fs watcher events can arrive late under full-suite load.
 			await waitFor(() => vi.mocked(execFile).mock.calls.length === 1, 10_000);
-			await waitFor(() => provider.getGitBranch() === "foo", 10_000);
+			await waitFor(() => provider.getVcsMessage() === "foo", 10_000);
 
 			expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1);
-			expect(provider.getGitBranch()).toBe("foo");
-			expect(onBranchChange).toHaveBeenCalledTimes(1);
+			expect(provider.getVcsMessage()).toBe("foo");
+			expect(onVcsMessageChange).toHaveBeenCalledTimes(1);
 		} finally {
 			provider.dispose();
 		}
@@ -275,5 +298,393 @@ describe("FooterDataProvider reftable branch detection", () => {
 			provider.dispose();
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("FooterDataProvider VCS providers", () => {
+	let tempDir: string;
+	let repoDir: string;
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "footer-data-provider-"));
+		repoDir = createPlainRepo(tempDir);
+	});
+
+	afterEach(() => {
+		rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	it("shows the first registered provider that applies, before git", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const detectedDirs: string[] = [];
+			provider.registerVcsProvider({
+				name: "none",
+				detect: (cwd) => {
+					detectedDirs.push(cwd);
+					return null;
+				},
+			});
+			expect(provider.getVcsMessage()).toBe("main");
+			expect(detectedDirs).toEqual([repoDir]);
+
+			provider.registerVcsProvider({ name: "jj", detect: () => "abc123" });
+			provider.registerVcsProvider({ name: "later", detect: () => "unused" });
+			expect(provider.getVcsMessage()).toBe("abc123");
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("falls through to git when a provider throws", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			provider.registerVcsProvider({
+				name: "broken",
+				detect: () => {
+					throw new Error("boom");
+				},
+			});
+			expect(provider.getVcsMessage()).toBe("main");
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("notifies listeners on register and unregister, and restores git", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const onVcsMessageChange = vi.fn();
+			provider.onVcsMessageChange(onVcsMessageChange);
+
+			provider.registerVcsProvider({ name: "jj", detect: () => "abc123" });
+			expect(onVcsMessageChange).toHaveBeenCalledTimes(1);
+			expect(provider.getVcsMessage()).toBe("abc123");
+
+			provider.unregisterVcsProvider("unknown");
+			expect(onVcsMessageChange).toHaveBeenCalledTimes(1);
+
+			provider.unregisterVcsProvider("jj");
+			expect(onVcsMessageChange).toHaveBeenCalledTimes(2);
+			expect(provider.getVcsMessage()).toBe("main");
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("refreshes through detectAsync when a provider's watch reports a change", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			let message = "abc123";
+			let reportChange = () => {};
+			const detect = vi.fn(() => message);
+			const detectAsync = vi.fn(async () => message);
+			provider.registerVcsProvider({
+				name: "jj",
+				detect,
+				detectAsync,
+				watch: (cwd, onChange) => {
+					expect(cwd).toBe(repoDir);
+					reportChange = onChange;
+					return { dispose: () => {} };
+				},
+			});
+			expect(provider.getVcsMessage()).toBe("abc123");
+			detect.mockClear();
+			const onVcsMessageChange = vi.fn();
+			provider.onVcsMessageChange(onVcsMessageChange);
+
+			message = "def456";
+			reportChange();
+			reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+
+			expect(detectAsync).toHaveBeenCalledTimes(1);
+			expect(detect).not.toHaveBeenCalled();
+			expect(provider.getVcsMessage()).toBe("def456");
+			expect(onVcsMessageChange).toHaveBeenCalledTimes(1);
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("discards a refresh that was in flight when the cwd changed", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const slow = createSlowVcsProvider();
+			provider.registerVcsProvider(slow.provider);
+			expect(provider.getVcsMessage()).toBe(repoDir);
+
+			slow.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+			provider.setCwd(tempDir);
+			expect(provider.getVcsMessage()).toBe(tempDir);
+			slow.finishDetect();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(provider.getVcsMessage()).toBe(tempDir);
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("discards a refresh that was in flight when its provider was unregistered", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const slow = createSlowVcsProvider();
+			provider.registerVcsProvider(slow.provider);
+			expect(provider.getVcsMessage()).toBe(repoDir);
+
+			slow.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+			provider.unregisterVcsProvider("slow");
+			slow.finishDetect();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(provider.getVcsMessage()).toBe("main");
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("treats undefined from a provider as null", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const detect = vi.fn(() => undefined as unknown as string | null);
+			provider.registerVcsProvider({ name: "untyped", detect });
+
+			expect(provider.getVcsMessage()).toBe("main");
+			expect(provider.getVcsMessage()).toBe("main");
+			expect(detect).toHaveBeenCalledTimes(1);
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("keeps refreshing after a provider whose detectAsync never settles is unregistered", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const hung = createSlowVcsProvider("hung");
+			provider.registerVcsProvider(hung.provider);
+			expect(provider.getVcsMessage()).toBe(repoDir);
+			hung.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+			expect(hung.provider.detectAsync).toHaveBeenCalledTimes(1);
+
+			provider.unregisterVcsProvider("hung");
+			expect(provider.getVcsMessage()).toBe("main");
+			writeFileSync(join(repoDir, ".git", "HEAD"), "ref: refs/heads/other\n");
+			const { headWatcher } = provider as unknown as { headWatcher: FSWatcher | null };
+			headWatcher?.emit("change", "change", "HEAD");
+			await vi.advanceTimersByTimeAsync(501);
+
+			expect(provider.getVcsMessage()).toBe("other");
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not let a stale refresh end a newer one", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const stale = createSlowVcsProvider("stale");
+			provider.registerVcsProvider(stale.provider);
+			provider.getVcsMessage();
+			stale.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+
+			provider.unregisterVcsProvider("stale");
+			const current = createSlowVcsProvider("current");
+			provider.registerVcsProvider(current.provider);
+			provider.getVcsMessage();
+			current.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+			expect(current.provider.detectAsync).toHaveBeenCalledTimes(1);
+
+			stale.finishDetect();
+			current.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+
+			expect(current.provider.detectAsync).toHaveBeenCalledTimes(1);
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops calling providers that were cleared during a refresh", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const first = createSlowVcsProvider("first");
+			const second = createSlowVcsProvider("second");
+			provider.registerVcsProvider(first.provider);
+			provider.registerVcsProvider(second.provider);
+			provider.getVcsMessage();
+			first.reportChange();
+			await vi.advanceTimersByTimeAsync(501);
+
+			provider.clearVcsProviders();
+			first.finishDetect();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(second.provider.detectAsync).not.toHaveBeenCalled();
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("retries a provider watch that throws, then refreshes", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			let message: string | null = null;
+			const watch = vi.fn((): { dispose(): void } => {
+				if (message === null) throw new Error("no repo yet");
+				return { dispose: () => {} };
+			});
+			provider.registerVcsProvider({ name: "jj", detect: () => message, watch });
+			expect(provider.getVcsMessage()).toBe("main");
+			expect(watch).toHaveBeenCalledTimes(1);
+
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(watch).toHaveBeenCalledTimes(2);
+
+			message = "abc123";
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(watch).toHaveBeenCalledTimes(3);
+			await vi.advanceTimersByTimeAsync(501);
+			expect(provider.getVcsMessage()).toBe("abc123");
+
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(watch).toHaveBeenCalledTimes(3);
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not retry a provider watch that returns null or undefined", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const watchNull = vi.fn(() => null);
+			const watchUndefined = vi.fn(() => undefined as unknown as null);
+			const watchThrows = vi.fn((): null => {
+				throw new Error("cannot watch");
+			});
+			provider.registerVcsProvider({ name: "none", detect: () => null, watch: watchNull });
+			provider.registerVcsProvider({ name: "untyped", detect: () => null, watch: watchUndefined });
+			provider.registerVcsProvider({ name: "failing", detect: () => null, watch: watchThrows });
+
+			await vi.advanceTimersByTimeAsync(5000);
+
+			expect(watchNull).toHaveBeenCalledTimes(1);
+			expect(watchUndefined).toHaveBeenCalledTimes(1);
+			expect(watchThrows).toHaveBeenCalledTimes(2);
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("stops retrying provider watches once providers are cleared", async () => {
+		vi.useFakeTimers();
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const watch = vi.fn((): { dispose(): void } => {
+				throw new Error("no repo yet");
+			});
+			provider.registerVcsProvider({ name: "jj", detect: () => null, watch });
+
+			provider.clearVcsProviders();
+			await vi.advanceTimersByTimeAsync(5000);
+
+			expect(watch).toHaveBeenCalledTimes(1);
+		} finally {
+			provider.dispose();
+			vi.useRealTimers();
+		}
+	});
+
+	it("replaces a provider registered under the same name and stops its watch", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const disposeFirst = vi.fn();
+			provider.registerVcsProvider({
+				name: "jj",
+				detect: () => "first",
+				watch: () => ({ dispose: disposeFirst }),
+			});
+			provider.registerVcsProvider({ name: "jj", detect: () => "second" });
+
+			expect(disposeFirst).toHaveBeenCalledTimes(1);
+			expect(provider.getVcsMessage()).toBe("second");
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("restarts provider watches in the new directory on setCwd", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const watchedDirs: string[] = [];
+			const dispose = vi.fn();
+			provider.registerVcsProvider({
+				name: "jj",
+				detect: (cwd) => cwd,
+				watch: (cwd) => {
+					watchedDirs.push(cwd);
+					return { dispose };
+				},
+			});
+
+			provider.setCwd(tempDir);
+
+			expect(watchedDirs).toEqual([repoDir, tempDir]);
+			expect(dispose).toHaveBeenCalledTimes(1);
+			expect(provider.getVcsMessage()).toBe(tempDir);
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("clearVcsProviders stops every watch and restores git", () => {
+		const provider = new FooterDataProvider(repoDir);
+		try {
+			const dispose = vi.fn();
+			provider.registerVcsProvider({ name: "jj", detect: () => "abc123", watch: () => ({ dispose }) });
+			expect(provider.getVcsMessage()).toBe("abc123");
+			const onVcsMessageChange = vi.fn();
+			provider.onVcsMessageChange(onVcsMessageChange);
+
+			provider.clearVcsProviders();
+
+			expect(dispose).toHaveBeenCalledTimes(1);
+			expect(onVcsMessageChange).toHaveBeenCalledTimes(1);
+			expect(provider.getVcsMessage()).toBe("main");
+		} finally {
+			provider.dispose();
+		}
+	});
+
+	it("stops provider watches on dispose", () => {
+		const provider = new FooterDataProvider(repoDir);
+		const dispose = vi.fn();
+		provider.registerVcsProvider({ name: "jj", detect: () => "abc123", watch: () => ({ dispose }) });
+
+		provider.dispose();
+
+		expect(dispose).toHaveBeenCalledTimes(1);
 	});
 });

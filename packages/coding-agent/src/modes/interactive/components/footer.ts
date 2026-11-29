@@ -57,7 +57,7 @@ interface SessionStats {
 
 /**
  * Footer component that shows pwd, token stats, and context usage.
- * Computes token/context stats from session, gets git branch and extension statuses from provider.
+ * Computes token/context stats from session, gets VCS message and extension statuses from provider.
  */
 export class FooterComponent implements Component {
 	private autoCompactEnabled = true;
@@ -79,11 +79,11 @@ export class FooterComponent implements Component {
 	}
 
 	/**
-	 * No-op: git branch caching now handled by provider.
+	 * No-op: VCS message caching now handled by provider.
 	 * Kept for compatibility with existing call sites in interactive-mode.
 	 */
 	invalidate(): void {
-		// No-op: git branch is cached/invalidated by provider
+		// No-op: VCS message is cached/invalidated by provider
 	}
 
 	/**
@@ -164,10 +164,10 @@ export class FooterComponent implements Component {
 		// Replace home directory with ~
 		let pwd = formatCwdForFooter(this.session.sessionManager.getCwd(), process.env.HOME || process.env.USERPROFILE);
 
-		// Add git branch if available
-		const branch = this.footerData.getGitBranch();
-		if (branch) {
-			pwd = `${pwd} (${branch})`;
+		// Add VCS message if available
+		const vcsMessage = this.footerData.getVcsMessage();
+		if (vcsMessage) {
+			pwd = `${pwd} (${vcsMessage})`;
 		}
 
 		// Add session name if set

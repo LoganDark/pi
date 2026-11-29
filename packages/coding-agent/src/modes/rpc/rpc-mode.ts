@@ -212,6 +212,14 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			// Component factories are not supported in RPC mode - would need TUI access
 		},
 
+		registerVcsProvider(): void {
+			// VCS providers not supported in RPC mode - requires TUI access
+		},
+
+		unregisterVcsProvider(): void {
+			// VCS providers not supported in RPC mode - requires TUI access
+		},
+
 		setFooter(_factory: unknown): void {
 			// Custom footer not supported in RPC mode - requires TUI access
 		},
