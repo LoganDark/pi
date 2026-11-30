@@ -439,13 +439,14 @@ describe("SettingsManager", () => {
 				enabled: true,
 				maxRetries: 3,
 				baseDelayMs: 2000,
+				exponent: 2,
 				maxAgentDelayMs: 60000,
 			});
 			expect(
 				SettingsManager.inMemory({
-					retry: { enabled: true, maxRetries: 10, baseDelayMs: 500, maxAgentDelayMs: 5000 },
+					retry: { enabled: true, maxRetries: 10, baseDelayMs: 500, exponent: 1.5, maxAgentDelayMs: 5000 },
 				}).getRetrySettings(),
-			).toEqual({ enabled: true, maxRetries: 10, baseDelayMs: 500, maxAgentDelayMs: 5000 });
+			).toEqual({ enabled: true, maxRetries: 10, baseDelayMs: 500, exponent: 1.5, maxAgentDelayMs: 5000 });
 		});
 	});
 

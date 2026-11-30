@@ -182,14 +182,20 @@ export interface RetryPolicy {
 	maxRetries: number;
 	/** Base delay in ms. Per-attempt delay is `baseDelayMs * 2^(attempt-1)` before jitter. */
 	baseDelayMs: number;
+	/** Optional exponential backoff base. Defaults to 2. */
+	exponent?: number;
 	/** Optional cap for agent-level retry delays in ms. Defaults to 60 seconds. */
 	maxAgentDelayMs?: number;
 }
 
 export const DEFAULT_MAX_AGENT_RETRY_DELAY_MS = 60_000;
 
-export function retryDelayMs(policy: Pick<RetryPolicy, "baseDelayMs" | "maxAgentDelayMs">, attempt: number): number {
-	const delay = policy.baseDelayMs * 2 ** Math.max(0, attempt - 1);
+export function retryDelayMs(
+	policy: Pick<RetryPolicy, "baseDelayMs" | "exponent" | "maxAgentDelayMs">,
+	attempt: number,
+): number {
+	// Rounded so a fractional exponent still yields a safe integer.
+	const delay = Math.round(policy.baseDelayMs * (policy.exponent ?? 2) ** Math.max(0, attempt - 1));
 	const safeDelay = Number.isSafeInteger(delay) ? delay : Number.MAX_SAFE_INTEGER;
 	return Math.min(safeDelay, policy.maxAgentDelayMs ?? DEFAULT_MAX_AGENT_RETRY_DELAY_MS);
 }

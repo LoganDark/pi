@@ -281,6 +281,15 @@ describe("retryDelayMs", () => {
 		expect(retryDelayMs({ baseDelayMs: 2000, maxAgentDelayMs: 5000 }, 5)).toBe(5000);
 		expect(retryDelayMs({ baseDelayMs: 2000, maxAgentDelayMs: 0 }, 5)).toBe(0);
 	});
+
+	it("applies the configured exponent", () => {
+		expect(retryDelayMs({ baseDelayMs: 2000 }, 3)).toBe(8000);
+		expect(retryDelayMs({ baseDelayMs: 2000, exponent: 3 }, 3)).toBe(18000);
+		expect(retryDelayMs({ baseDelayMs: 1000, exponent: 1 }, 10)).toBe(1000);
+		// A fractional exponent rounds to whole milliseconds instead of hitting the cap.
+		expect(retryDelayMs({ baseDelayMs: 200, exponent: 1.01 }, 1)).toBe(200);
+		expect(retryDelayMs({ baseDelayMs: 200, exponent: 1.01 }, 3)).toBe(204);
+	});
 });
 
 describe("retryAssistantCall", () => {

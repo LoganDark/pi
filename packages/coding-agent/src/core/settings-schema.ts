@@ -61,6 +61,12 @@ const RetrySettingsSchema = Type.Object({
 			default: SETTINGS_DEFAULTS.retry.baseDelayMs,
 		}),
 	),
+	exponent: Type.Optional(
+		Type.Number({
+			description: "Exponential backoff base.",
+			default: SETTINGS_DEFAULTS.retry.exponent,
+		}),
+	),
 	maxAgentDelayMs: Type.Optional(Type.Number({ default: SETTINGS_DEFAULTS.retry.maxAgentDelayMs })),
 	provider: Type.Optional(ProviderRetrySettingsSchema),
 	maxDelayMs: Type.Optional(

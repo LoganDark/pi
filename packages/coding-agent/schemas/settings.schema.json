@@ -179,6 +179,11 @@
           "description": "Exponential backoff base delay in milliseconds: 2s, 4s, 8s.",
           "default": 2000
         },
+        "exponent": {
+          "type": "number",
+          "description": "Exponential backoff base.",
+          "default": 2
+        },
         "maxAgentDelayMs": {
           "type": "number",
           "default": 60000
