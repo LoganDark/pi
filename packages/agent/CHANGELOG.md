@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `serializesWith` and `serializes` to `AgentTool`. `serializesWith` names the tools whose calls must not overlap with this tool's calls: those calls run one at a time in assistant source order, while the rest of the batch stays concurrent. The relation is symmetric, and a tool that lists its own name orders its sibling calls. `serializes: true` serializes the tool with every other call of its message, the boolean form of a per-tool `executionMode: "sequential"`
+
 ## [1.7.0] - 2026-11-27
 
 ## [1.6.1] - 2026-11-25

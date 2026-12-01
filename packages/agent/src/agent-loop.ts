@@ -523,10 +523,12 @@ async function executeToolCalls(
 	emit: AgentEventSink,
 ): Promise<ExecutedToolCallBatch> {
 	const toolCalls = assistantMessage.content.filter((c) => c.type === "toolCall");
-	const hasSequentialToolCall = toolCalls.some(
-		(tc) => currentContext.tools?.find((t) => t.name === tc.name)?.executionMode === "sequential",
-	);
-	if (config.toolExecution === "sequential" || hasSequentialToolCall) {
+	// A tool that serializes with everything holds the whole batch back, the same as the session-wide mode.
+	const hasSerializingToolCall = toolCalls.some((tc) => {
+		const tool = currentContext.tools?.find((t) => t.name === tc.name);
+		return tool !== undefined && (tool.serializes === true || tool.executionMode === "sequential");
+	});
+	if (config.toolExecution === "sequential" || hasSerializingToolCall) {
 		return executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit);
 	}
 	return executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit);
@@ -597,6 +599,7 @@ async function executeToolCallsParallel(
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
 ): Promise<ExecutedToolCallBatch> {
+	// Indexed like `toolCalls`: an immediate outcome, or the runner of a prepared call.
 	const finalizedCalls: FinalizedToolCallEntry[] = [];
 
 	for (const toolCall of toolCalls) {
@@ -643,9 +646,16 @@ async function executeToolCallsParallel(
 		});
 	}
 
-	const orderedFinalizedCalls = await Promise.all(
-		finalizedCalls.map((entry) => (typeof entry === "function" ? entry() : Promise.resolve(entry))),
+	await Promise.all(
+		groupToolCalls(finalizedCalls, toolCalls, currentContext.tools ?? []).map(async (group) => {
+			for (const index of group) {
+				const entry = finalizedCalls[index];
+				if (typeof entry === "function") finalizedCalls[index] = await entry();
+			}
+		}),
 	);
+	// Group dispatch replaced every runner with its outcome, so the batch is in assistant source order.
+	const orderedFinalizedCalls = finalizedCalls as FinalizedToolCallOutcome[];
 	const messages: ToolResultMessage[] = [];
 	for (const finalized of orderedFinalizedCalls) {
 		const toolResultMessage = createToolResultMessage(finalized);
@@ -686,6 +696,48 @@ export type ToolCallHooks = Pick<AgentLoopConfig, "beforeToolCall" | "afterToolC
 type ToolUpdateSink = (partialResult: AgentToolResult<any>) => Promise<void> | void;
 
 type FinalizedToolCallEntry = FinalizedToolCallOutcome | (() => Promise<FinalizedToolCallOutcome>);
+
+/**
+ * Split a batch's runnable calls into dispatch groups: calls in one group run one at a time in assistant
+ * source order, groups run concurrently. Two calls join the same group when either tool names the other in
+ * `serializesWith`, so edges only exist between tools the batch actually calls. Immediate outcomes do not
+ * run, so they stay out of the groups.
+ */
+function groupToolCalls(
+	entries: readonly FinalizedToolCallEntry[],
+	toolCalls: readonly AgentToolCall[],
+	tools: readonly AgentTool<any>[],
+): number[][] {
+	const runnable = toolCalls.flatMap((_, index) => (typeof entries[index] === "function" ? [index] : []));
+	const serializesWith = runnable.map((index) => {
+		const name = toolCalls[index].name;
+		return tools.find((tool) => tool.name === name)?.serializesWith ?? [];
+	});
+	if (serializesWith.every((names) => names.length === 0)) return runnable.map((index) => [index]);
+
+	// Union-find over the runnable positions, then one group per root.
+	const parent = runnable.map((_, position) => position);
+	const root = (position: number): number => {
+		let at = position;
+		while (parent[at] !== at) at = parent[at] = parent[parent[at]];
+		return at;
+	};
+	for (let left = 0; left < runnable.length; left++) {
+		for (let right = left + 1; right < runnable.length; right++) {
+			const leftName = toolCalls[runnable[left]].name;
+			const rightName = toolCalls[runnable[right]].name;
+			if (!serializesWith[left].includes(rightName) && !serializesWith[right].includes(leftName)) continue;
+			parent[root(right)] = root(left);
+		}
+	}
+	const groups = new Map<number, number[]>();
+	for (let position = 0; position < runnable.length; position++) {
+		const group = groups.get(root(position));
+		if (group) group.push(runnable[position]);
+		else groups.set(root(position), [runnable[position]]);
+	}
+	return [...groups.values()];
+}
 
 function shouldTerminateToolBatch(finalizedCalls: FinalizedToolCallOutcome[]): boolean {
 	return finalizedCalls.length > 0 && finalizedCalls.every((finalized) => finalized.result.terminate === true);

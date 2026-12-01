@@ -115,6 +115,8 @@ In parallel mode, tool completion events follow tool completion order, but persi
 
 The mode can be set globally via `toolExecution` in the agent config, or per-tool via `executionMode` on `AgentTool`. If any tool call in a batch targets a tool with `executionMode: "sequential"`, the entire batch executes sequentially regardless of the global setting.
 
+Tools can also narrow that down to the pairs that actually conflict. `serializesWith` lists the tool names whose calls must not overlap with this tool's calls: in parallel mode those calls run one at a time in assistant source order, while every other call in the message still runs concurrently. The relation is symmetric, so listing a name on either side is enough, and a tool that lists its own name (`serializesWith: ["bash"]`) orders its sibling calls of the same tool. `serializes: true` is the boolean form of a per-tool `executionMode: "sequential"` and holds the whole batch back.
+
 The `beforeToolCall` hook runs after `tool_execution_start` and validated argument parsing. It can block execution and attach `terminate: true` to the blocked result. The `afterToolCall` hook runs after tool execution finishes and before `tool_execution_end` and final tool result message events are emitted.
 
 Tools, blocked `beforeToolCall` results, and `afterToolCall` overrides can return `terminate: true` to hint that the automatic follow-up LLM call should be skipped. The loop only stops early when every finalized tool result in that batch sets `terminate: true`. Mixed batches continue normally.
@@ -474,6 +476,8 @@ const readFileTool: AgentTool<typeof readFileParameters> = {
   // "parallel" allows concurrent execution with other tool calls.
   // If omitted, the global toolExecution config applies.
   executionMode: "sequential",
+  // Or name only the tools this one must not overlap with (`serializesWith: ["shell"]`),
+  // which keeps the rest of the batch concurrent.
   execute: async (toolCallId, params, signal, onUpdate) => {
     const content = await fs.readFile(params.path, "utf-8");
 

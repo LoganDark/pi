@@ -199,10 +199,12 @@ export class NestedToolCallRunner {
 			parentToolCallId: callerId,
 		});
 
+		const tool = this.host.getTools().find((candidate) => candidate.name === name);
+		// `serializesWith` orders the sibling calls of one model response, so it does not apply here: a tool
+		// that makes nested calls decides their concurrency itself.
 		const exclusive =
 			!scope.holdsQueue &&
-			(this.host.isSequential() ||
-				this.host.getTools().find((tool) => tool.name === name)?.executionMode === "sequential");
+			(this.host.isSequential() || tool?.serializes === true || tool?.executionMode === "sequential");
 		let release: (() => void) | undefined;
 		if (exclusive) {
 			const previous = this.queueTail;

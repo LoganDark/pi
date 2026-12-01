@@ -273,6 +273,12 @@ export interface ShellToolConfig {
 	tempFilePrefix: string;
 }
 
+/**
+ * Shell tools keep the model's order among themselves: a command that creates or changes a file must not be
+ * overtaken by the next one, whichever shell runs it. Other tools are unaffected.
+ */
+const shellToolNames = ["bash", "powershell"] as const;
+
 export function createShellToolDefinition(
 	cwd: string,
 	config: ShellToolConfig,
@@ -291,6 +297,7 @@ export function createShellToolDefinition(
 		parameters: bashSchema,
 		outputSchema: bashOutputSchema,
 		constrainedSampling: { type: "json_schema", strict: "prefer" },
+		serializesWith: shellToolNames,
 		async execute(
 			_toolCallId,
 			{ command, timeout }: { command: string; timeout?: number },

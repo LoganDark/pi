@@ -1,8 +1,10 @@
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { fauxAssistantMessage, fauxToolCall, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { ToolResultMessage } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
+import { type BashOperations, createBashTool } from "../../src/core/tools/bash.ts";
 import { createCodemodeExtension } from "../../src/extensions/codemode/index.ts";
 import { createToolSearchExtension } from "../../src/extensions/tool-search/index.ts";
 import { createHarness, type Harness } from "./harness.ts";
@@ -141,5 +143,68 @@ describe("AgentSession tool orchestration", () => {
 		await harness.session.prompt("go");
 		const result = harness.session.messages.find((message) => message.role === "toolResult");
 		expect(result && "nestedCalls" in result).toBe(false);
+	});
+});
+
+async function waitFor(condition: () => boolean, description: string): Promise<void> {
+	const deadline = Date.now() + 2000;
+	while (!condition()) {
+		if (Date.now() > deadline) throw new Error(`Timed out waiting for ${description}`);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+}
+
+describe("AgentSession shell call ordering", () => {
+	const harnesses: Harness[] = [];
+
+	afterEach(() => {
+		while (harnesses.length > 0) harnesses.pop()?.cleanup();
+	});
+
+	it("keeps sibling bash calls in order while other tools run concurrently", async () => {
+		const invocations: Array<() => void> = [];
+		const operations: BashOperations = {
+			exec: async () =>
+				await new Promise<{ exitCode: number | null }>((resolve) => {
+					invocations.push(() => resolve({ exitCode: 0 }));
+				}),
+		};
+		const bash: AgentTool<any> = createBashTool(process.cwd(), { operations });
+		let noteRan = false;
+		const note: AgentTool = {
+			name: "note",
+			label: "note",
+			description: "Note something.",
+			parameters: Type.Object({}),
+			execute: async () => {
+				noteRan = true;
+				return { content: [{ type: "text", text: "noted" }], details: {} };
+			},
+		};
+		const harness = await createHarness({ tools: [bash, note] });
+		harnesses.push(harness);
+		harness.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall("bash", { command: "first" }, { id: "call-1" }),
+					fauxToolCall("note", {}, { id: "call-2" }),
+					fauxToolCall("bash", { command: "second" }, { id: "call-3" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage("done"),
+		]);
+
+		const prompt = harness.session.prompt("run");
+		await waitFor(() => noteRan && invocations.length > 0, "the first bash call and the note to start");
+		// The second bash call waits for the first; the note does not wait for either.
+		expect(invocations).toHaveLength(1);
+		invocations[0]?.();
+		await waitFor(() => invocations.length === 2, "the second bash call to start");
+		invocations[1]?.();
+		await prompt;
+
+		const results = harness.session.messages.filter((message) => message.role === "toolResult");
+		expect(results.map((result) => result.toolCallId)).toEqual(["call-1", "call-2", "call-3"]);
 	});
 });

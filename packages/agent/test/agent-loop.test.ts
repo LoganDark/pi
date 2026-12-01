@@ -117,6 +117,45 @@ async function runToolBatch(
 	return { events, messages: await stream.result() };
 }
 
+/** Run one turn that calls the given tools in the given order, then a final text turn. */
+async function runCalls(
+	tools: AgentTool[],
+	calls: Array<{ name: string; value: string }>,
+	config: Partial<AgentLoopConfig> = {},
+): Promise<{ events: AgentEvent[]; messages: AgentMessage[] }> {
+	const context: AgentContext = { messages: [], tools };
+	let callIndex = 0;
+	const stream = agentLoop(
+		[createUserMessage("run calls")],
+		context,
+		{ model: createModel(), convertToLlm: identityConverter, ...config },
+		undefined,
+		() => {
+			const mockStream = createAssistantMessageEventStream();
+			queueMicrotask(() => {
+				const message =
+					callIndex === 0
+						? createAssistantMessage(
+								calls.map(({ name, value }, index) => ({
+									type: "toolCall" as const,
+									id: `tool-${index + 1}`,
+									name,
+									arguments: { value },
+								})),
+								"toolUse",
+							)
+						: createAssistantMessage([{ type: "text", text: "done" }]);
+				mockStream.push({ type: "done", reason: callIndex === 0 ? "toolUse" : "stop", message });
+				callIndex++;
+			});
+			return mockStream;
+		},
+	);
+	const events: AgentEvent[] = [];
+	for await (const event of stream) events.push(event);
+	return { events, messages: await stream.result() };
+}
+
 function toolResultTexts(messages: AgentMessage[]): Array<[string, string]> {
 	return messages.flatMap((message) =>
 		message.role === "toolResult"
@@ -1226,6 +1265,129 @@ describe("agentLoop with AgentMessage", () => {
 
 		// With executionMode=parallel, second tool should start before first finishes
 		expect(parallelObserved).toBe(true);
+	});
+
+	it("orders sibling calls of a tool that lists itself in serializesWith", async () => {
+		const toolSchema = obj({ value: str() });
+		let firstFinished = false;
+		let noteRanWhileFirstRan = false;
+		const secondStartedAfterFirst: boolean[] = [];
+		const shell: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "shell",
+			label: "Shell",
+			description: "Shell tool",
+			parameters: toolSchema,
+			serializesWith: ["shell"],
+			async execute(_toolCallId, params) {
+				if (params.value === "a") {
+					await new Promise<void>((resolve) => setTimeout(resolve, 10));
+					firstFinished = true;
+				} else {
+					secondStartedAfterFirst.push(firstFinished);
+				}
+				return { content: [{ type: "text", text: `shell:${params.value}` }], details: { value: params.value } };
+			},
+		};
+		const note: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "note",
+			label: "Note",
+			description: "Note tool",
+			parameters: toolSchema,
+			async execute(_toolCallId, params) {
+				if (!firstFinished) noteRanWhileFirstRan = true;
+				return { content: [{ type: "text", text: `note:${params.value}` }], details: { value: params.value } };
+			},
+		};
+
+		const { messages } = await runCalls(
+			[shell, note],
+			[
+				{ name: "shell", value: "a" },
+				{ name: "note", value: "x" },
+				{ name: "shell", value: "b" },
+			],
+		);
+
+		// The two shell calls keep the model's order; the note call is unaffected by it.
+		expect(secondStartedAfterFirst).toEqual([true]);
+		expect(noteRanWhileFirstRan).toBe(true);
+		expect(toolResultTexts(messages).map(([id]) => id)).toEqual(["tool-1", "tool-2", "tool-3"]);
+	});
+
+	it("serializes two tools when only one side lists the other in serializesWith", async () => {
+		const toolSchema = obj({ value: str() });
+		let fastFinished = false;
+		const slowStartedAfterFast: boolean[] = [];
+		const fast: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "fast",
+			label: "Fast",
+			description: "Fast tool",
+			parameters: toolSchema,
+			async execute(_toolCallId, params) {
+				await new Promise<void>((resolve) => setTimeout(resolve, 10));
+				fastFinished = true;
+				return { content: [{ type: "text", text: `fast:${params.value}` }], details: { value: params.value } };
+			},
+		};
+		const slow: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "slow",
+			label: "Slow",
+			description: "Slow tool",
+			parameters: toolSchema,
+			serializesWith: ["fast"],
+			async execute(_toolCallId, params) {
+				slowStartedAfterFast.push(fastFinished);
+				return { content: [{ type: "text", text: `slow:${params.value}` }], details: { value: params.value } };
+			},
+		};
+
+		await runCalls(
+			[fast, slow],
+			[
+				{ name: "fast", value: "a" },
+				{ name: "slow", value: "b" },
+			],
+		);
+
+		expect(slowStartedAfterFast).toEqual([true]);
+	});
+
+	it("runs the whole batch one at a time when a tool sets serializes", async () => {
+		const toolSchema = obj({ value: str() });
+		let firstFinished = false;
+		const noteStartedAfterFirst: boolean[] = [];
+		const batch: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "batch",
+			label: "Batch",
+			description: "Batch tool",
+			parameters: toolSchema,
+			serializes: true,
+			async execute(_toolCallId, params) {
+				await new Promise<void>((resolve) => setTimeout(resolve, 10));
+				firstFinished = true;
+				return { content: [{ type: "text", text: `batch:${params.value}` }], details: { value: params.value } };
+			},
+		};
+		const note: AgentTool<typeof toolSchema, { value: string }> = {
+			name: "note",
+			label: "Note",
+			description: "Note tool",
+			parameters: toolSchema,
+			async execute(_toolCallId, params) {
+				noteStartedAfterFirst.push(firstFinished);
+				return { content: [{ type: "text", text: `note:${params.value}` }], details: { value: params.value } };
+			},
+		};
+
+		await runCalls(
+			[batch, note],
+			[
+				{ name: "batch", value: "a" },
+				{ name: "note", value: "x" },
+			],
+		);
+
+		expect(noteStartedAfterFirst).toEqual([true]);
 	});
 
 	it("runs finishTurn after tool-result messages and before turn_end", async () => {

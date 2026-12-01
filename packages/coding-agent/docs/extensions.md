@@ -791,6 +791,7 @@ Fired for tool execution lifecycle updates.
 
 In parallel tool mode:
 - `tool_execution_start` is emitted in assistant source order during the preflight phase
+- calls that a tool orders with `serializesWith` run one at a time in assistant source order within their group; other calls run concurrently with them
 - `tool_execution_update` events may interleave across tools
 - `tool_execution_end` is emitted in tool completion order after each tool is finalized
 - final `toolResult` message events are still emitted later in assistant source order
@@ -976,7 +977,7 @@ Fired after `tool_execution_start`, before the tool executes. **Can block.** Use
 
 Before `tool_call` runs, Pi waits for previously emitted Agent events to finish draining through `AgentSession`. This means `ctx.sessionManager` is up to date through the current assistant tool-calling message.
 
-In the default parallel tool execution mode, sibling tool calls from the same assistant message are preflighted sequentially, then executed concurrently. `tool_call` is not guaranteed to see sibling tool results from that same assistant message in `ctx.sessionManager`.
+In the default parallel tool execution mode, sibling tool calls from the same assistant message are preflighted sequentially, then executed concurrently, except where `serializesWith` orders them. `tool_call` is not guaranteed to see sibling tool results from that same assistant message in `ctx.sessionManager`.
 
 `event.input` is mutable. Mutate it in place to patch tool arguments before execution.
 
@@ -2302,13 +2303,19 @@ async execute(toolCallId, params) {
 
 **Structured output:** Declare `outputSchema` and return a matching `structuredContent` when the result is data. The model still receives `content`; programmatic callers such as codemode scripts receive `structuredContent` instead of the text. Tools without `outputSchema` are passed to scripts as their text content. To report a failure that still carries data, return the result with `isError: true` instead of throwing: the model sees an error, and scripts still receive `structuredContent`.
 
-**Execution mode:** Tool calls from one assistant message run in parallel by default. Set `executionMode: "sequential"` when a tool must not run concurrently with other calls, for example because it shares mutable in-memory state.
+**Execution mode:** Tool calls from one assistant message run in parallel by default. Two fields narrow that down, without giving up concurrency for the rest of the message:
+
+- `serializesWith: ["bash"]` names the tools whose calls must not overlap with this tool's calls. When a message calls both, those calls run one at a time in assistant source order; every other call in the message still runs concurrently. The relation is symmetric, so listing a name on either side is enough, and listing the tool's own name orders its sibling calls. The built-in shell tools use it so that a call creating a directory is not overtaken by the next call writing into it.
+- `serializes: true` serializes the tool with every other call in its message, the boolean form of `executionMode: "sequential"`. Use it when a tool shares mutable state with everything, for example a tool that opens a modal question.
+
+Both schedule the calls of one model response. Calls a tool makes itself with `ctx.executeTool()` follow `serializes` and `executionMode`, not `serializesWith`, because the tool decides their concurrency.
 
 **Other definition fields:**
 
 | Field | Purpose |
 |---|---|
 | `defaultActive` | Set `false` to register the tool inactive; `--tools`, the `defaultTools` setting, or `pi.setActiveTools()` activates it |
+| `serializesWith`, `serializes`, `executionMode` | Order a tool's calls against the other calls of one assistant message; see Execution mode above |
 | `exposure`, `namespace`, `annotations`, `reachesTools`, `prepareLoadout` | Control how the model and other tools reach the tool; see [Tool Exposure](#tool-exposure) |
 | `renderShell`, `renderCall`, `renderResult` | Custom rendering; see [Custom Rendering](#custom-rendering) |
 | `constrainedSampling` | Optional provider-side constrained sampling request for the tool's arguments |

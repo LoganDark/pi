@@ -23,6 +23,7 @@ import {
 import { createFindToolDefinition, type FindOperations } from "../src/core/tools/find.ts";
 import { createGrepToolDefinition } from "../src/core/tools/grep.ts";
 import { createLsToolDefinition } from "../src/core/tools/ls.ts";
+import { createPowerShellToolDefinition } from "../src/core/tools/powershell.ts";
 import { createReadToolDefinition } from "../src/core/tools/read.ts";
 import { truncateHead } from "../src/core/tools/truncate.ts";
 import { createWriteToolDefinition } from "../src/core/tools/write.ts";
@@ -540,6 +541,13 @@ describe("Coding Agent Tools", () => {
 	});
 
 	describe("bash tool", () => {
+		it("keeps sibling shell calls in order within one assistant message", () => {
+			const shellNames = ["bash", "powershell"];
+			expect(createBashToolDefinition(testDir).serializesWith).toEqual(shellNames);
+			expect(createPowerShellToolDefinition(testDir).serializesWith).toEqual(shellNames);
+			expect(createBashToolDefinition(testDir).serializes).toBeUndefined();
+		});
+
 		it("should execute simple commands", async () => {
 			const result = await bashTool.execute("test-call-8", { command: "echo 'test output'" });
 

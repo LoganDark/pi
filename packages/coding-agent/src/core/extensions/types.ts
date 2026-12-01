@@ -678,6 +678,23 @@ export interface ToolDefinition<TParams extends TSchema = TSchema, TDetails = un
 	 */
 	executionMode?: ToolExecutionMode;
 
+	/**
+	 * Tool names whose calls must not overlap with this tool's calls in one assistant message. When a message
+	 * calls both this tool and a listed tool, those calls run one at a time in assistant source order; calls
+	 * to tools neither side lists still run concurrently. The relation is symmetric, so listing a name on one
+	 * side is enough, and a tool that lists its own name orders its sibling calls: `["bash"]` keeps a command
+	 * that creates a file from being overtaken by the next one.
+	 *
+	 * Orders the calls of one model response, not calls a tool runs itself with `ctx.executeTool()`.
+	 */
+	serializesWith?: readonly string[];
+
+	/**
+	 * Serialize this tool with every other call in its assistant message, as if it listed every tool name in
+	 * `serializesWith`. The boolean form of a per-tool `executionMode: "sequential"`.
+	 */
+	serializes?: boolean;
+
 	/** Execute the tool. */
 	execute(
 		toolCallId: string,
