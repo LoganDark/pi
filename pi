@@ -1,0 +1,5 @@
+#!/bin/sh
+
+PI_ROOT=$(dirname $(readlink -f $0))
+
+exec node -- "$PI_ROOT"/packages/coding-agent/dist/bundle/cli.js --offline "$@"
