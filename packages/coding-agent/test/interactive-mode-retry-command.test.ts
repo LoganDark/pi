@@ -6,15 +6,14 @@ type RetryContext = {
 		isStreaming: boolean;
 		isCompacting: boolean;
 		abort(): Promise<void>;
-		rewindLastUserMessage(): Promise<string | undefined>;
-		continueLastUserMessage(): Promise<void>;
+		rewindLastResponse(): Promise<string | undefined>;
+		continueLastResponse(): Promise<void>;
 	};
 	editor: { getText(): string; setText(text: string): void };
 	chatContainer: { clear(): void };
 	restoreQueuedMessagesToEditor(): void;
 	renderInitialMessages(): void;
 	ui: { requestRender(): void };
-	showStatus(message: string): void;
 	showError(message: string): void;
 };
 
@@ -33,29 +32,27 @@ const interactiveModePrototype = InteractiveMode.prototype as unknown as Interac
 
 function createRetryContext(
 	overrides: {
-		rewind?: RetryContext["session"]["rewindLastUserMessage"];
-		continueFromLastUserMessage?: RetryContext["session"]["continueLastUserMessage"];
+		rewind?: RetryContext["session"]["rewindLastResponse"];
+		continueResponse?: RetryContext["session"]["continueLastResponse"];
 	} = {},
 ): RetryContext & {
 	rewind: ReturnType<typeof vi.fn>;
-	continueFromLastUserMessage: ReturnType<typeof vi.fn>;
+	continueResponse: ReturnType<typeof vi.fn>;
 	clear: ReturnType<typeof vi.fn>;
 	render: ReturnType<typeof vi.fn>;
 	requestRender: ReturnType<typeof vi.fn>;
 	restore: ReturnType<typeof vi.fn>;
 	abort: ReturnType<typeof vi.fn>;
-	showStatus: ReturnType<typeof vi.fn>;
 	showError: ReturnType<typeof vi.fn>;
 	setText: ReturnType<typeof vi.fn>;
 } {
 	const rewind = vi.fn(overrides.rewind ?? (async () => "message"));
-	const continueFromLastUserMessage = vi.fn(overrides.continueFromLastUserMessage ?? (async () => {}));
+	const continueResponse = vi.fn(overrides.continueResponse ?? (async () => {}));
 	const clear = vi.fn();
 	const render = vi.fn();
 	const requestRender = vi.fn();
 	const restore = vi.fn();
 	const abort = vi.fn(async () => {});
-	const showStatus = vi.fn();
 	const showError = vi.fn();
 	const setText = vi.fn();
 
@@ -64,18 +61,17 @@ function createRetryContext(
 			isStreaming: false,
 			isCompacting: false,
 			abort,
-			rewindLastUserMessage: rewind,
-			continueLastUserMessage: continueFromLastUserMessage,
+			rewindLastResponse: rewind,
+			continueLastResponse: continueResponse,
 		},
 		editor: { getText: () => "", setText },
 		chatContainer: { clear },
 		restoreQueuedMessagesToEditor: restore,
 		renderInitialMessages: render,
 		ui: { requestRender },
-		showStatus,
 		showError,
 		rewind,
-		continueFromLastUserMessage,
+		continueResponse,
 		clear,
 		render,
 		requestRender,
@@ -91,13 +87,13 @@ describe("InteractiveMode /retry", () => {
 
 		await interactiveModePrototype.handleRetryCommand.call(context);
 
-		expect(context.session.rewindLastUserMessage).toHaveBeenCalledOnce();
+		expect(context.session.rewindLastResponse).toHaveBeenCalledOnce();
 		expect(context.clear).toHaveBeenCalledOnce();
 		expect(context.render).toHaveBeenCalledOnce();
 		expect(context.requestRender).toHaveBeenCalled();
-		expect(context.continueFromLastUserMessage).toHaveBeenCalledOnce();
+		expect(context.continueResponse).toHaveBeenCalledOnce();
 		expect(context.clear.mock.invocationCallOrder[0]).toBeLessThan(
-			context.continueFromLastUserMessage.mock.invocationCallOrder[0]!,
+			context.continueResponse.mock.invocationCallOrder[0]!,
 		);
 		expect(context.showError).not.toHaveBeenCalled();
 	});
@@ -113,14 +109,14 @@ describe("InteractiveMode /retry", () => {
 		expect(context.abort.mock.invocationCallOrder[0]).toBeLessThan(context.rewind.mock.invocationCallOrder[0]!);
 	});
 
-	it("shows a status when there is no user message to retry", async () => {
+	it("retries the context when there is no user message", async () => {
 		const context = createRetryContext({ rewind: vi.fn(async () => undefined) });
 
 		await interactiveModePrototype.handleRetryCommand.call(context);
 
-		expect(context.showStatus).toHaveBeenCalledWith("No user message to retry");
-		expect(context.clear).not.toHaveBeenCalled();
-		expect(context.continueFromLastUserMessage).not.toHaveBeenCalled();
+		expect(context.clear).toHaveBeenCalledOnce();
+		expect(context.render).toHaveBeenCalledOnce();
+		expect(context.continueResponse).toHaveBeenCalledOnce();
 		expect(context.showError).not.toHaveBeenCalled();
 	});
 
@@ -133,12 +129,12 @@ describe("InteractiveMode /retry", () => {
 		expect(context.showError).toHaveBeenCalledWith(
 			"Wait for the current compaction or tree navigation to finish before retrying.",
 		);
-		expect(context.session.rewindLastUserMessage).not.toHaveBeenCalled();
+		expect(context.session.rewindLastResponse).not.toHaveBeenCalled();
 	});
 
 	it("restores the message to the editor when the new response cannot start", async () => {
 		const context = createRetryContext({
-			continueFromLastUserMessage: vi.fn(async () => {
+			continueResponse: vi.fn(async () => {
 				throw new Error("No API key found");
 			}),
 		});

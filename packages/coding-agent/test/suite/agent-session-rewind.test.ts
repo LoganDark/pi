@@ -12,7 +12,7 @@ describe("AgentSession retry", () => {
 			await harness.session.prompt("second");
 
 			const discardedLeafId = harness.sessionManager.getLeafId();
-			const result = await harness.session.rewindLastUserMessage();
+			const result = await harness.session.rewindLastResponse();
 
 			expect(result).toBe("second");
 			expect(getUserTexts(harness)).toEqual(["first", "second"]);
@@ -37,9 +37,9 @@ describe("AgentSession retry", () => {
 			harness.setResponses([fauxAssistantMessage("second response")]);
 			await harness.session.prompt("second");
 
-			await harness.session.rewindLastUserMessage();
+			await harness.session.rewindLastResponse();
 			harness.setResponses([fauxAssistantMessage("retried response")]);
-			await harness.session.continueLastUserMessage();
+			await harness.session.continueLastResponse();
 
 			expect(getUserTexts(harness)).toEqual(["first", "second"]);
 			expect(getAssistantTexts(harness)).toEqual(["first response", "retried response"]);
@@ -54,7 +54,7 @@ describe("AgentSession retry", () => {
 			harness.setResponses([fauxAssistantMessage("response")]);
 			await harness.session.prompt("only message");
 
-			const result = await harness.session.rewindLastUserMessage();
+			const result = await harness.session.rewindLastResponse();
 
 			expect(result).toBe("only message");
 			expect(harness.session.messages.map((message) => message.role)).toEqual(["system", "user"]);
@@ -77,7 +77,7 @@ describe("AgentSession retry", () => {
 				timestamp: Date.now(),
 			});
 
-			const result = await harness.session.rewindLastUserMessage();
+			const result = await harness.session.rewindLastResponse();
 
 			expect(result).toBe("look");
 			expect(harness.sessionManager.getLeafId()).toBe(entryId);
@@ -92,11 +92,30 @@ describe("AgentSession retry", () => {
 		}
 	});
 
-	it("returns undefined when the branch has no user message", async () => {
+	it("keeps a branch without a user message and without a response", async () => {
 		const harness = await createHarness();
 		try {
-			await expect(harness.session.rewindLastUserMessage()).resolves.toBeUndefined();
-			await expect(harness.session.continueLastUserMessage()).rejects.toThrow("No user message to retry");
+			const leafId = harness.sessionManager.getLeafId();
+
+			await expect(harness.session.rewindLastResponse()).resolves.toBeUndefined();
+
+			expect(harness.sessionManager.getLeafId()).toBe(leafId);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
+	it("drops the last response when the branch has no user message", async () => {
+		const harness = await createHarness();
+		try {
+			harness.sessionManager.appendMessage(fauxAssistantMessage("response"));
+			harness.session.refreshContext();
+
+			await expect(harness.session.rewindLastResponse()).resolves.toBeUndefined();
+			harness.setResponses([fauxAssistantMessage("retried response")]);
+			await harness.session.continueLastResponse();
+
+			expect(getAssistantTexts(harness)).toEqual(["retried response"]);
 		} finally {
 			harness.cleanup();
 		}
@@ -114,8 +133,8 @@ describe("AgentSession retry", () => {
 			harness.setResponses([
 				async () => {
 					const activeLeafId = harness.sessionManager.getLeafId();
-					rewindError = await harness.session.rewindLastUserMessage().catch((error) => error);
-					continueError = await harness.session.continueLastUserMessage().catch((error) => error);
+					rewindError = await harness.session.rewindLastResponse().catch((error) => error);
+					continueError = await harness.session.continueLastResponse().catch((error) => error);
 					leafUnchanged = harness.sessionManager.getLeafId() === activeLeafId;
 					return fauxAssistantMessage("second response");
 				},
@@ -123,7 +142,7 @@ describe("AgentSession retry", () => {
 			await harness.session.prompt("second");
 
 			expect(rewindError).toEqual(new Error("Wait for the current response to finish before retrying."));
-			expect(continueError).toEqual(new Error("Wait for the current response to finish before retrying."));
+			expect(continueError).toEqual(new Error("Wait for the current response to finish before continuing."));
 			expect(leafUnchanged).toBe(true);
 		} finally {
 			harness.cleanup();

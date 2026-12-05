@@ -5862,21 +5862,17 @@ export class InteractiveMode {
 		}
 
 		try {
-			const lastUserMessageText = await this.session.rewindLastUserMessage();
-			if (lastUserMessageText === undefined) {
-				this.showStatus("No user message to retry");
-				return;
-			}
+			const lastUserMessageText = await this.session.rewindLastResponse();
 
 			this.chatContainer.clear();
 			this.renderInitialMessages();
 			this.ui.requestRender();
 
 			try {
-				await this.session.continueLastUserMessage();
+				await this.session.continueLastResponse();
 			} catch (error: unknown) {
 				// Keep the message editable when the new response could not start, for example without auth.
-				if (!this.editor.getText().trim()) this.editor.setText(lastUserMessageText);
+				if (lastUserMessageText && !this.editor.getText().trim()) this.editor.setText(lastUserMessageText);
 				throw error;
 			}
 		} catch (error: unknown) {

@@ -4377,44 +4377,45 @@ export class AgentSession {
 	}
 
 	/**
-	 * Rewind to the last user message on the current branch, removing everything after it but
-	 * keeping the message itself. Returns its text so a caller can restore it if the new response
-	 * cannot start, or undefined when the branch has no user message.
+	 * Rewind the current branch to the input of its last response, removing everything after it:
+	 * the last user message, or, when the branch has no user message, the entry before the assistant
+	 * message that ends it. Returns the text of the last user message so a caller can restore it if
+	 * the new response cannot start, or undefined when the branch has none.
 	 */
-	async rewindLastUserMessage(): Promise<string | undefined> {
+	async rewindLastResponse(): Promise<string | undefined> {
 		this._assertCanProceed("retrying");
 
 		const lastUserEntry = this._findLastUserMessageEntry();
-		if (!lastUserEntry) return undefined;
-
+		const anchorId = lastUserEntry ? lastUserEntry.id : this._rewindAnchorWithoutUserMessage();
 		const oldLeafId = this.sessionManager.getLeafId();
-		if (lastUserEntry.id !== oldLeafId) {
-			this.sessionManager.branch(lastUserEntry.id);
+		if (anchorId !== undefined && anchorId !== oldLeafId) {
+			if (anchorId === null) {
+				this.sessionManager.resetLeaf();
+			} else {
+				this.sessionManager.branch(anchorId);
+			}
 			this._refreshFinalizedContext();
 			this._restoreToolsFromTranscript();
 			await this._extensionRunner.emit({
 				type: "session_tree",
-				newLeafId: lastUserEntry.id,
+				newLeafId: this.sessionManager.getLeafId(),
 				oldLeafId,
 			});
 		}
 
-		return contentText(lastUserEntry.message.content, "");
+		return lastUserEntry ? contentText(lastUserEntry.message.content, "") : undefined;
 	}
 
 	/**
-	 * Start a new response to the last user message on the current branch. Call
-	 * `rewindLastUserMessage()` first to discard the previous response.
+	 * Where a retry rewinds to when the branch has no user message: the parent of the assistant
+	 * response that ends it, so the model answers the same input again. Undefined when the branch
+	 * does not end with a response, and null when the response is its first entry.
 	 */
-	async continueLastUserMessage(): Promise<void> {
-		this._assertCanProceed("retrying");
-
-		const lastUserEntry = this._findLastUserMessageEntry();
-		if (!lastUserEntry) {
-			throw new Error("No user message to retry");
-		}
-
-		await this._startContinuationRun(this._userMessageTrigger(lastUserEntry.message.content));
+	private _rewindAnchorWithoutUserMessage(): string | null | undefined {
+		const entries = this.sessionManager.buildSessionProjection().entries;
+		const response = entries.findLast((entry) => entry.messages.length > 0)?.sourceEntry;
+		if (response?.type !== "message" || response.message.role !== "assistant") return undefined;
+		return response.parentId;
 	}
 
 	/**
