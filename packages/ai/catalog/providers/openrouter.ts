@@ -93,6 +93,10 @@ export default defineProvider({
 			mergeThinking(model, { off: null });
 		}
 		if (model.id === "z-ai/glm-5.2") mergeThinking(model, { xhigh: "xhigh" });
+		if (model.id === "openrouter/fusion" && model.api === "openai-completions") {
+			// Upstream metadata omits tools, but the alias resolves to a model that invokes caller tools natively.
+			mergeCompat(model as Model<"openai-completions">, { toolCalling: "native" });
+		}
 		// OpenAI models behind OpenRouter accept plain system text in place.
 		if (
 			model.api === "openai-completions" &&

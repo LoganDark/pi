@@ -46,6 +46,7 @@ const compat: Omit<
 	sendSessionAffinityHeaders: false,
 	sessionAffinityFormat: "openai",
 	supportsLongCacheRetention: true,
+	toolCalling: "native",
 };
 
 function buildToolResult(toolCallId: string, timestamp: number): ToolResultMessage {

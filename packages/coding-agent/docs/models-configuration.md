@@ -118,6 +118,7 @@ See [Describe model input and caching](models.md#describe-model-input-and-cachin
 | `supportsUsageInStreaming` | boolean | `true` | Whether the provider supports stream_options.include_usage for token usage in streaming responses. |
 | `supportsFinishReason` | boolean | `true` | Whether streamed responses include finish_reason. When false, pi infers stop or toolUse when the stream ends. |
 | `maxTokensField` | `"max_completion_tokens" \| "max_tokens"` |  | Which field to use for max tokens. Default: auto-detected from URL. |
+| `toolCalling` | `"native" \| "text" \| "none"` | `"native"` | How the model calls tools. "native" sends tool fields in requests. "text" omits tool fields, tells the model the fenced tool_call protocol in the system prompt, and parses those calls from its text. "none" omits tool fields and neither advertises nor parses the protocol, for chat-only models. Default: "native". |
 | `requiresToolResultName` | boolean |  | Whether tool results require the name field. Default: auto-detected from URL. |
 | `requiresAssistantAfterToolResult` | boolean |  | Whether a user message after tool results requires an assistant message in between. Default: auto-detected from URL. |
 | `requiresNonNullAssistantContent` | boolean |  | Whether replayed assistant messages with no text (e.g. tool-call-only messages) must send "" instead of null content. Default: false. |

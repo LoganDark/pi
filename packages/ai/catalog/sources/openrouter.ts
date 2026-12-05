@@ -59,8 +59,10 @@ export function buildOpenRouterCatalog(
 	const chat: OpenRouterCatalog["chat"] = [];
 
 	for (const model of listed) {
-		// Only include models that support tools
-		if (!model.supported_parameters?.includes("tools")) continue;
+		// Image-only and decision models are exposed through their own listings below.
+		const outputModalities = model.architecture?.output_modalities;
+		if (outputModalities !== undefined && !outputModalities.includes("text")) continue;
+		const supportsTools = model.supported_parameters?.includes("tools") ?? false;
 		// Parse input modalities
 		const input: ("text" | "image")[] = ["text"];
 		if (model.architecture?.modality?.includes("image")) {
@@ -70,20 +72,31 @@ export function buildOpenRouterCatalog(
 		const thinkingLevelMap = getOpenRouterThinkingLevelMap(model.reasoning);
 		// Includes the `~anthropic/claude-*-latest` aliases, which OpenRouter's Messages endpoint accepts.
 		const useAnthropicMessages = /^~?anthropic\//.test(model.id) && !model.id.endsWith(":batch");
-		chat.push({
-			type: "chat",
+		// Text tool calling is implemented for the openai-completions transport; a tool-less Messages model stays out
+		// until that transport adopts the protocol too.
+		if (!supportsTools && useAnthropicMessages) continue;
+		const base = {
+			type: "chat" as const,
 			id: model.id,
 			name: model.name,
-			api: useAnthropicMessages ? "anthropic-messages" : "openai-completions",
-			baseUrl: useAnthropicMessages ? "https://openrouter.ai/api" : "https://openrouter.ai/api/v1",
-			provider: "openrouter",
+			provider: "openrouter" as const,
 			reasoning: model.supported_parameters?.includes("reasoning") || false,
 			...(thinkingLevelMap && { thinkingLevelMap }),
 			input,
 			cost: openRouterCost(model.pricing),
 			contextWindow: model.top_provider?.context_length || model.context_length || 4096,
 			maxTokens: model.top_provider?.max_completion_tokens || 4096,
-		});
+		};
+		if (useAnthropicMessages) {
+			chat.push({ ...base, api: "anthropic-messages", baseUrl: "https://openrouter.ai/api" });
+		} else {
+			chat.push({
+				...base,
+				api: "openai-completions",
+				baseUrl: "https://openrouter.ai/api/v1",
+				...(supportsTools ? {} : { compat: { toolCalling: "text" as const } }),
+			});
+		}
 	}
 
 	const images: OpenRouterCatalog["images"] = [];

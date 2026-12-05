@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `compat.toolCalling` to the `openai-completions` API. `"text"` omits tool fields, advertises a fenced `tool_call` protocol through `renderTextToolInstructions()`, parses emulated calls from the response with `parseTextToolCalls()`, replays tool results as `<tool_result>` text, and keeps ordinary `ToolCall` blocks for the agent loop. `"none"` omits tool fields without advertising or parsing the protocol. The OpenRouter catalog now lists tool-less chat models with `toolCalling: "text"` instead of dropping them
+
 ### Fixed
 
 - Kept OpenAI Codex WebSocket continuation when the output token limit shrinks as the context grows, instead of resending the full history every turn ([#12444](https://github.com/earendil-works/pi/issues/12444))

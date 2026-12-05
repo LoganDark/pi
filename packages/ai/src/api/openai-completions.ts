@@ -56,6 +56,12 @@ import { sanitizeSurrogates } from "../utils/sanitize-unicode.ts";
 import { ToolCallArgumentsStream } from "../utils/streaming-json.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
 import {
+	renderTextToolCall,
+	renderTextToolResult,
+	type TextToolCallStreamAction,
+	TextToolCallStreamParser,
+} from "../utils/text-tool-calling.ts";
+import {
 	getDeclaredTools,
 	resolveTranscript,
 	resolveTranscriptTools,
@@ -261,7 +267,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			const apiKey = getClientApiKey(model.provider, options?.apiKey, options?.headers);
 			const compat = getCompat(model);
 			const grammarToolInputProperties = createGrammarToolInputProperties(
-				getDeclaredTools(normalizedContext.messages),
+				compat.toolCalling === "native" ? getDeclaredTools(normalizedContext.messages) : [],
 				compat.supportsOpenAIGrammarTools,
 			);
 			const cacheRetention = resolveCacheRetention(options?.cacheRetention, options?.env);
@@ -305,6 +311,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
+			const textToolCallParser = compat.toolCalling === "text" ? new TextToolCallStreamParser() : undefined;
+			let textToolCallCount = 0;
+
 			// Stream state of a tool call, kept off the content block so it never reaches partials: JSON arguments, or
 			// the input of a grammar (custom) tool.
 			type ToolCallInput =
@@ -332,6 +341,7 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			const toolCallBlocksById = new Map<string, ToolCall>();
 			const toolCallStates = new Map<ToolCall, ToolCallState>();
 			const blocks = output.content as StreamingBlock[];
+			const finishedBlocks = new Set<StreamingBlock>();
 			const getContentIndex = (block: StreamingBlock) => blocks.indexOf(block);
 			const customInput = (property: string): ToolCallInput => ({
 				kind: "custom",
@@ -340,9 +350,10 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			});
 			const finishBlock = (block: StreamingBlock) => {
 				const contentIndex = getContentIndex(block);
-				if (contentIndex === -1) {
+				if (contentIndex === -1 || finishedBlocks.has(block)) {
 					return;
 				}
+				finishedBlocks.add(block);
 				if (block.type === "text") {
 					stream.push({
 						type: "text_end",
@@ -359,7 +370,18 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 						partial: output,
 					});
 				} else if (block.type === "toolCall") {
-					const input = toolCallStates.get(block)!.input;
+					const state = toolCallStates.get(block);
+					if (state === undefined) {
+						// An emulated call from model text is complete when it is created.
+						stream.push({
+							type: "toolcall_end",
+							contentIndex,
+							toolCall: block,
+							partial: output,
+						});
+						return;
+					}
+					const input = state.input;
 					toolCallStates.delete(block);
 					if (input.kind === "custom") {
 						const delta = closeGrammarToolInputJson(input.buffer, input.property, undefined);
@@ -401,6 +423,44 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 					stream.push({ type: "thinking_start", contentIndex: getContentIndex(thinkingBlock), partial: output });
 				}
 				return thinkingBlock;
+			};
+			const applyTextToolCallActions = (actions: readonly TextToolCallStreamAction[]) => {
+				for (const action of actions) {
+					if (action.type === "text") {
+						const block = ensureTextBlock();
+						block.text += action.text;
+						stream.push({
+							type: "text_delta",
+							contentIndex: getContentIndex(block),
+							delta: action.text,
+							partial: output,
+						});
+						continue;
+					}
+					if (textBlock) {
+						finishBlock(textBlock);
+						textBlock = null;
+					}
+					const block = action.toolCall;
+					blocks.push(block);
+					stream.push({ type: "toolcall_start", contentIndex: getContentIndex(block), partial: output });
+					if (action.argumentsText.length > 0) {
+						stream.push({
+							type: "toolcall_delta",
+							contentIndex: getContentIndex(block),
+							delta: action.argumentsText,
+							partial: output,
+						});
+					}
+					stream.push({
+						type: "toolcall_end",
+						contentIndex: getContentIndex(block),
+						toolCall: block,
+						partial: output,
+					});
+					finishedBlocks.add(block);
+					textToolCallCount++;
+				}
 			};
 			const ensureToolCallBlock = (toolCall: StreamingToolCallDelta) => {
 				const streamIndex = typeof toolCall.index === "number" ? toolCall.index : undefined;
@@ -556,14 +616,18 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 						choice.delta.content !== undefined &&
 						choice.delta.content.length > 0
 					) {
-						const block = ensureTextBlock();
-						block.text += choice.delta.content;
-						stream.push({
-							type: "text_delta",
-							contentIndex: getContentIndex(block),
-							delta: choice.delta.content,
-							partial: output,
-						});
+						if (textToolCallParser) {
+							applyTextToolCallActions(textToolCallParser.append(choice.delta.content));
+						} else {
+							const block = ensureTextBlock();
+							block.text += choice.delta.content;
+							stream.push({
+								type: "text_delta",
+								contentIndex: getContentIndex(block),
+								delta: choice.delta.content,
+								partial: output,
+							});
+						}
 					}
 
 					if (choice?.delta?.tool_calls) {
@@ -599,6 +663,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 				}
 			}
 
+			if (textToolCallParser) {
+				applyTextToolCallActions(textToolCallParser.finish());
+			}
 			for (const block of blocks) {
 				finishBlock(block);
 			}
@@ -611,6 +678,9 @@ export const stream: StreamFunction<"openai-completions", OpenAICompletionsOptio
 			}
 			if (!hasFinishReason && !compat.supportsFinishReason) {
 				output.stopReason = output.content.some((block) => block.type === "toolCall") ? "toolUse" : "stop";
+			}
+			if (textToolCallCount > 0 && output.stopReason === "stop") {
+				output.stopReason = "toolUse";
 			}
 			if (nativeFinishReason) {
 				flagOpenRouterEmptyStop(output, nativeFinishReason);
@@ -775,21 +845,25 @@ function buildParams(
 		params.temperature = options.temperature;
 	}
 
-	if (transcriptTools.requestTools.length > 0) {
-		params.tools = convertTools(transcriptTools.requestTools, compat);
-		if (compat.zaiToolStream) {
-			(params as any).tool_stream = true;
+	// A model without native tool calling must receive no tool fields at all: some routes reject
+	// requests whose tools they cannot serve, even when the tools are unrelated to the prompt.
+	if (compat.toolCalling === "native") {
+		if (transcriptTools.requestTools.length > 0) {
+			params.tools = convertTools(transcriptTools.requestTools, compat);
+			if (compat.zaiToolStream) {
+				(params as any).tool_stream = true;
+			}
+		} else if (compat.requiresToolsWithToolHistory && hasToolHistory(context.messages)) {
+			params.tools = [];
 		}
-	} else if (compat.requiresToolsWithToolHistory && hasToolHistory(context.messages)) {
-		params.tools = [];
+
+		if (options?.toolChoice) {
+			params.tool_choice = options.toolChoice;
+		}
 	}
 
 	if (cacheControl) {
 		applyAnthropicCacheControl(messages, params.tools, cacheControl);
-	}
-
-	if (options?.toolChoice) {
-		params.tool_choice = options.toolChoice;
 	}
 
 	if (compat.vllmPriority !== undefined) {
@@ -1168,7 +1242,7 @@ export function convertMessages(
 		if (msg.role === "system") {
 			// transformMessages keeps system messages in order, so their position matches the transcript.
 			const addedTools = systemIndex++ >= transcriptTools.foldedSystemMessages ? (msg.toolsAdded ?? []) : [];
-			if (addedTools.length > 0) {
+			if (compat.toolCalling === "native" && addedTools.length > 0) {
 				const kimiToolMessage: KimiToolSystemMessageParam = {
 					role: "system",
 					tools: convertTools(addedTools, compat),
@@ -1216,20 +1290,29 @@ export function convertMessages(
 				content: compat.requiresAssistantAfterToolResult || compat.requiresNonNullAssistantContent ? "" : null,
 			};
 
-			const assistantTextParts = msg.content
-				.filter(isTextContentBlock)
-				.filter((block) => block.text.trim().length > 0)
-				.map(
-					(block) =>
-						({
-							type: "text",
-							text: sanitizeSurrogates(block.text),
-						}) satisfies ChatCompletionContentPartText,
-				);
-			const assistantText = assistantTextParts.map((part) => part.text).join("");
+			// Without native tool calling, calls replay as the text the model emitted (or a canonical fence), so the
+			// history the model sees matches the protocol it was given.
+			const rendersToolCallsAsText = compat.toolCalling !== "native";
+			const assistantTextBlocks = msg.content.flatMap((block) => {
+				if (isTextContentBlock(block)) return [block.text];
+				if (rendersToolCallsAsText && isToolCallBlock(block)) return [renderTextToolCall(block)];
+				return [];
+			});
+			const assistantText = assistantTextBlocks
+				.filter((text) => text.trim().length > 0)
+				.join(rendersToolCallsAsText && msg.content.some(isToolCallBlock) ? "\n\n" : "");
+			const assistantTextParts =
+				assistantText.length > 0
+					? [
+							{
+								type: "text",
+								text: sanitizeSurrogates(assistantText),
+							} satisfies ChatCompletionContentPartText,
+						]
+					: [];
 
 			const thinkingBlocks = msg.content.filter(isThinkingContentBlock);
-			const toolCalls = msg.content.filter(isToolCallBlock);
+			const toolCalls = rendersToolCallsAsText ? [] : msg.content.filter(isToolCallBlock);
 			const reasoningReplay = resolveReasoningReplay(thinkingBlocks, toolCalls);
 
 			const nonEmptyThinkingBlocks = thinkingBlocks.filter((block) => block.thinking.trim().length > 0);
@@ -1319,6 +1402,30 @@ export function convertMessages(
 			}
 			params.push(assistantMsg);
 		} else if (msg.role === "toolResult") {
+			if (compat.toolCalling !== "native") {
+				const toolResultText = sanitizeSurrogates(renderTextToolResult(msg));
+				const imageParts: ChatCompletionContentPartImage[] = [];
+				if (model.input.includes("image")) {
+					for (const block of msg.content) {
+						if (isImageContentBlock(block)) {
+							imageParts.push({
+								type: "image_url",
+								image_url: { url: `data:${block.mimeType};base64,${block.data}` },
+							});
+						}
+					}
+				}
+				params.push({
+					role: "user",
+					content:
+						imageParts.length > 0
+							? [{ type: "text", text: toolResultText } satisfies ChatCompletionContentPartText, ...imageParts]
+							: toolResultText,
+				});
+				lastRole = "user";
+				continue;
+			}
+
 			const imageBlocks: Array<{ type: "image_url"; image_url: { url: string } }> = [];
 			let j = i;
 
@@ -1597,6 +1704,7 @@ function detectCompat(model: Model<"openai-completions">): ResolvedOpenAIComplet
 		requiresAssistantAfterToolResult: false,
 		requiresNonNullAssistantContent: false,
 		requiresToolsWithToolHistory: false,
+		toolCalling: "native",
 		requiresThinkingAsText: false,
 		requiresReasoningContentOnAssistantMessages: isDeepSeek,
 		thinkingFormat:
@@ -1655,6 +1763,7 @@ function getCompat(model: Model<"openai-completions">): ResolvedOpenAICompletion
 		requiresNonNullAssistantContent:
 			model.compat.requiresNonNullAssistantContent ?? detected.requiresNonNullAssistantContent,
 		requiresToolsWithToolHistory: model.compat.requiresToolsWithToolHistory ?? detected.requiresToolsWithToolHistory,
+		toolCalling: model.compat.toolCalling ?? detected.toolCalling,
 		requiresThinkingAsText: model.compat.requiresThinkingAsText ?? detected.requiresThinkingAsText,
 		requiresReasoningContentOnAssistantMessages:
 			model.compat.requiresReasoningContentOnAssistantMessages ??

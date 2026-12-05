@@ -32,7 +32,13 @@ import {
 	type StreamFn,
 	type ThinkingLevel,
 } from "@earendil-works/pi-agent-core";
-import { contentText, getCurrentSystemMessage, getCurrentTools, retryDelayMs } from "@earendil-works/pi-ai";
+import {
+	contentText,
+	getCurrentSystemMessage,
+	getCurrentTools,
+	getToolCalling,
+	retryDelayMs,
+} from "@earendil-works/pi-ai";
 import type {
 	AssistantMessage,
 	AuthResult,
@@ -1566,7 +1572,11 @@ export class AgentSession {
 
 	/** Current effective system prompt, including changes not yet sent to the model. */
 	get systemPrompt(): string {
-		return buildSystemPrompt(this._runSystemPromptOptions ?? this._baseSystemPromptOptions);
+		return buildSystemPrompt({
+			...(this._runSystemPromptOptions ?? this._baseSystemPromptOptions),
+			tools: this.agent.state.tools.filter((tool) => !this._hiddenDeclarations.has(tool.name)),
+			toolCalling: getToolCalling(this.agent.state.model),
+		});
 	}
 
 	/** Current retry attempt (0 if not retrying) */
@@ -1827,6 +1837,8 @@ export class AgentSession {
 			customPrompt: loaderSystemPrompt,
 			appendSystemPrompt,
 			selectedTools: validToolNames,
+			tools: this.agent.state.tools,
+			toolCalling: getToolCalling(this.agent.state.model),
 			hiddenTools: [...this._hiddenDeclarations],
 			toolSnippets,
 			toolGuidelines: Object.fromEntries(this._toolPromptGuidelines),
@@ -1850,6 +1862,8 @@ export class AgentSession {
 		options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
 		// The tool list and rules must match the declarations the request carries.
 		options.hiddenTools = [...this._hiddenDeclarations];
+		options.tools = this.agent.state.tools.filter((tool) => !this._hiddenDeclarations.has(tool.name));
+		options.toolCalling = getToolCalling(this.agent.state.model);
 		const sections = diffSystemPromptSections(
 			getCurrentSystemMessage(messages)?.sections ?? {},
 			buildSystemPromptSections(options),

@@ -472,6 +472,11 @@ export interface ToolCall {
 	 * Describes the problem and includes the text the model sent; tool argument validation fails with it.
 	 */
 	argumentsError?: string;
+	/**
+	 * For a call parsed from model text (`compat.toolCalling: "text"`), the exact text the model emitted for it,
+	 * including its fenced block. Replay sends this text instead of re-serializing the arguments.
+	 */
+	rawText?: string;
 }
 
 export interface Usage {

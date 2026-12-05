@@ -227,6 +227,13 @@ const OpenAICompletionsCompatProperties = {
 			description: "Which field to use for max tokens. Default: auto-detected from URL.",
 		}),
 	),
+	toolCalling: opt(
+		union([stringLiteral("native"), stringLiteral("text"), stringLiteral("none")], {
+			description:
+				'How the model calls tools. "native" sends tool fields in requests. "text" omits tool fields, tells the model the fenced tool_call protocol in the system prompt, and parses those calls from its text. "none" omits tool fields and neither advertises nor parses the protocol, for chat-only models. Default: "native".',
+			default: "native",
+		}),
+	),
 	requiresToolResultName: opt(
 		bool({ description: "Whether tool results require the name field. Default: auto-detected from URL." }),
 	),

@@ -2,7 +2,7 @@
  * System prompt construction and project context loading
  */
 
-import { getSystemMessageText } from "@earendil-works/pi-ai";
+import { getSystemMessageText, renderTextToolInstructions, type Tool, type ToolCalling } from "@earendil-works/pi-ai";
 import { getDocsPath, getExamplesPath, getReadmePath } from "../config.ts";
 import { formatSkillsForPrompt, type Skill } from "./skills.ts";
 
@@ -13,6 +13,10 @@ export interface BuildSystemPromptOptions {
 	forceSystemPrompt?: string;
 	/** Tools to include in prompt. Default: [read, bash, edit, write]. */
 	selectedTools?: string[];
+	/** Declared tool definitions for the current loadout, used by the text tool-calling protocol. */
+	tools?: Tool[];
+	/** How the current model calls tools. Default: "native". */
+	toolCalling?: ToolCalling;
 	/**
 	 * Selected tools whose declarations requests leave out (`prepareLoadout` hidden declarations).
 	 * They are reachable only through another tool, so the tool list and rules leave them out too.
@@ -38,6 +42,8 @@ export interface BuildSystemPromptOptions {
 
 export type NormalizedBuildSystemPromptOptions = BuildSystemPromptOptions & {
 	selectedTools: string[];
+	tools: Tool[];
+	toolCalling: ToolCalling;
 	hiddenTools: string[];
 	toolSnippets: Record<string, string>;
 	toolGuidelines: Record<string, string[]>;
@@ -62,6 +68,8 @@ export function normalizeBuildSystemPromptOptions(input: BuildSystemPromptOption
 		customPrompt: input.customPrompt,
 		forceSystemPrompt: input.forceSystemPrompt,
 		selectedTools: [...(input.selectedTools ?? ["read", "bash", "edit", "write"])],
+		tools: [...(input.tools ?? [])],
+		toolCalling: input.toolCalling ?? "native",
 		hiddenTools: [...(input.hiddenTools ?? [])],
 		toolSnippets: { ...(input.toolSnippets ?? {}) },
 		toolGuidelines: Object.fromEntries(
@@ -130,6 +138,8 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 	const {
 		customPrompt,
 		selectedTools,
+		tools,
+		toolCalling,
 		hiddenTools,
 		toolSnippets,
 		toolGuidelines,
@@ -148,17 +158,33 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 	}
 
 	const declaredTools = selectedTools.filter((name) => !hiddenTools.includes(name));
+	// A chat-only model receives no tool declarations, so its prompt must not describe tools either.
+	const promptTools = toolCalling === "none" ? [] : declaredTools;
+	const declaredToolDefinitions = promptTools.flatMap((name) => tools.filter((tool) => tool.name === name));
 	const promptSections: Record<string, string> = {};
 	if (customPrompt) {
 		promptSections.preamble = customPrompt;
+		if (toolCalling === "text") {
+			promptSections.tools = renderTextToolInstructions(declaredToolDefinitions);
+		}
 	} else {
 		promptSections.preamble =
-			"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
-		const visibleTools = declaredTools.filter((name) => !!toolSnippets[name]);
-		const tools =
-			visibleTools.length > 0 ? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n") : "(none)";
-		promptSections.tools = `${tools}\n\nAdditional tools may be available.`;
-		promptSections.rules = buildRules(declaredTools, toolGuidelines, promptGuidelines);
+			toolCalling === "none"
+				? "You are an assistant running inside pi, a coding agent harness."
+				: "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.";
+		if (toolCalling === "text") {
+			promptSections.tools = renderTextToolInstructions(declaredToolDefinitions);
+		} else if (toolCalling === "none") {
+			promptSections.tools = "(none)";
+		} else {
+			const visibleTools = promptTools.filter((name) => !!toolSnippets[name]);
+			const toolList =
+				visibleTools.length > 0
+					? visibleTools.map((name) => `- ${name}: ${toolSnippets[name]}`).join("\n")
+					: "(none)";
+			promptSections.tools = `${toolList}\n\nAdditional tools may be available.`;
+		}
+		promptSections.rules = buildRules(promptTools, toolGuidelines, promptGuidelines);
 		promptSections.docs = `Pi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):
 - Main documentation: ${getReadmePath()}
 - Additional docs: ${getDocsPath()}
@@ -173,8 +199,8 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 	// A hidden reader is still reachable through another tool, so skills stay but the hint names no tool.
 	const readers = ["read", "bash"] as const;
 	const skillFileReadTool =
-		readers.find((tool) => declaredTools.includes(tool)) ??
-		(readers.some((tool) => selectedTools.includes(tool)) ? "indirect" : undefined);
+		readers.find((tool) => promptTools.includes(tool)) ??
+		(toolCalling !== "none" && readers.some((tool) => selectedTools.includes(tool)) ? "indirect" : undefined);
 	if (skillFileReadTool && skills.length > 0) {
 		const skillsPrompt = formatSkillsForPrompt(skills, skillFileReadTool).trim();
 		if (skillsPrompt) promptSections.skills = skillsPrompt;

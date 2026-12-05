@@ -77,13 +77,13 @@ describe("OpenRouter catalog parsing", () => {
 		expect(catalog.images.map((model) => model.output)).toEqual([["text", "image"], ["image"]]);
 	});
 
-	it("ignores listed models that neither support tools nor emit images", () => {
+	it("keeps tool-less chat models with text tool calling and ignores the other listings", () => {
 		const catalog = buildOpenRouterCatalog(
 			[{ ...chatOnly, supported_parameters: [] }],
 			[{ ...imageOnly, architecture: { output_modalities: ["text"] } }],
 			[{ ...decisionModel, architecture: { output_modalities: ["text"] } }],
 		);
-		expect(catalog.chat).toEqual([]);
+		expect(catalog.chat).toEqual([expect.objectContaining({ id: "example/chat", compat: { toolCalling: "text" } })]);
 		expect(catalog.images).toEqual([]);
 		expect(catalog.classifiers).toEqual([]);
 	});
