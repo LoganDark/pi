@@ -6,6 +6,10 @@
 
 - Added `compat.toolCalling` to the `openai-completions` and `anthropic-messages` APIs. `"text"` omits tool fields, advertises a fenced `tool_call` protocol through `renderTextToolInstructions()`, parses emulated calls from the response with `parseTextToolCalls()`, replays tool results as `<tool_result>` text, and keeps ordinary `ToolCall` blocks for the agent loop. `"none"` omits tool fields without advertising or parsing the protocol. The OpenRouter catalog now lists tool-less chat models with `toolCalling: "text"` instead of dropping them
 
+### Changed
+
+- Changed request building to continue a trailing assistant message as a prefill: the last message of a request may now be an assistant message, which providers continue, and it is trimmed at its last non-whitespace character. The text of an interrupted response (a stream that ended with `error` or `aborted`) is replayed instead of dropped, and one directly followed by an assistant message is folded into that message. Thinking blocks and unfinished tool calls of an interrupted response are still not replayed
+
 ### Fixed
 
 - Kept OpenAI Codex WebSocket continuation when the output token limit shrinks as the context grows, instead of resending the full history every turn ([#12444](https://github.com/earendil-works/pi/issues/12444))

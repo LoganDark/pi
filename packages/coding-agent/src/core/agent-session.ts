@@ -3221,8 +3221,8 @@ export class AgentSession {
 		if (contextOverflow || recoverableLength) {
 			const willRetry = assistantMessage.stopReason !== "stop";
 
-			// Case 2: the response completed successfully. Compact, but do not retry because
-			// agent.continue() cannot continue from a completed assistant response.
+			// Case 2: the response completed successfully. Compact, but do not retry: the answer is
+			// complete, so continuing would generate a second, unrequested response.
 			if (!willRetry) {
 				return await this._runAutoCompaction("overflow", false);
 			}
@@ -4382,7 +4382,7 @@ export class AgentSession {
 	 * cannot start, or undefined when the branch has no user message.
 	 */
 	async rewindLastUserMessage(): Promise<string | undefined> {
-		this._assertCanRetry();
+		this._assertCanProceed("retrying");
 
 		const lastUserEntry = this._findLastUserMessageEntry();
 		if (!lastUserEntry) return undefined;
@@ -4407,24 +4407,33 @@ export class AgentSession {
 	 * `rewindLastUserMessage()` first to discard the previous response.
 	 */
 	async continueLastUserMessage(): Promise<void> {
-		this._assertCanRetry();
+		this._assertCanProceed("retrying");
 
 		const lastUserEntry = this._findLastUserMessageEntry();
 		if (!lastUserEntry) {
 			throw new Error("No user message to retry");
 		}
 
-		const content = lastUserEntry.message.content;
-		const images =
-			typeof content === "string"
-				? undefined
-				: content.filter((part): part is ImageContent => part.type === "image");
-		const trigger: BeforeAgentStartTrigger = {
-			messageType: "user",
-			prompt: contentText(content, ""),
-			images: images && images.length > 0 ? images : undefined,
-		};
+		await this._startContinuationRun(this._userMessageTrigger(lastUserEntry.message.content));
+	}
 
+	/**
+	 * Continue the conversation without adding a user message. A trailing assistant response is
+	 * replayed as the prefill the model continues from, whether it was cut off or ended early on its
+	 * own; every other transcript is sent as it is, so the model answers it, including a session
+	 * that has only a system prompt.
+	 */
+	async continueLastResponse(): Promise<void> {
+		this._assertCanProceed("continuing");
+
+		const lastUserEntry = this._findLastUserMessageEntry();
+		await this._startContinuationRun(
+			lastUserEntry ? this._userMessageTrigger(lastUserEntry.message.content) : { messageType: "user", prompt: "" },
+		);
+	}
+
+	/** Start a run that continues the existing transcript instead of adding a starting message. */
+	private async _startContinuationRun(trigger: BeforeAgentStartTrigger): Promise<void> {
 		// Reserve the context through the auth check so another prompt cannot start meanwhile.
 		this._promptPreflightCount++;
 		try {
@@ -4435,12 +4444,25 @@ export class AgentSession {
 		await this._startRun(trigger, undefined, { continueFromTranscript: true });
 	}
 
-	private _assertCanRetry(): void {
+	/** The trigger for a run that answers `content`, a user message on the current branch. */
+	private _userMessageTrigger(content: UserMessage["content"]): BeforeAgentStartTrigger {
+		const images =
+			typeof content === "string"
+				? undefined
+				: content.filter((part): part is ImageContent => part.type === "image");
+		return {
+			messageType: "user",
+			prompt: contentText(content, ""),
+			images: images && images.length > 0 ? images : undefined,
+		};
+	}
+
+	private _assertCanProceed(action: "retrying" | "continuing"): void {
 		if (this.isStreaming || this._promptPreflightCount > 0) {
-			throw new Error("Wait for the current response to finish before retrying.");
+			throw new Error(`Wait for the current response to finish before ${action}.`);
 		}
 		if (this.isCompacting) {
-			throw new Error("Wait for the current compaction or tree navigation to finish before retrying.");
+			throw new Error(`Wait for the current compaction or tree navigation to finish before ${action}.`);
 		}
 	}
 

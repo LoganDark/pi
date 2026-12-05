@@ -267,8 +267,15 @@ describe("Agent integration with faux provider", () => {
 
 describe("Agent.continue() with faux provider", () => {
 	describe("validation", () => {
-		it("throws when no messages in context", async () => {
+		it("answers a transcript that has only a system prompt", async () => {
 			const faux = createFauxRegistration();
+			let requestRoles: string[] = [];
+			faux.setResponses([
+				(context) => {
+					requestRoles = context.messages.map((message) => message.role);
+					return fauxAssistantMessage("READY");
+				},
+			]);
 			const agent = new Agent({
 				streamFn: streamSimple,
 				initialState: {
@@ -277,12 +284,22 @@ describe("Agent.continue() with faux provider", () => {
 				},
 			});
 
-			await expect(agent.continue()).rejects.toThrow("No messages to continue from");
+			await agent.continue();
+
+			expect(requestRoles).toEqual(["system"]);
+			expect(agent.state.messages.map((message) => message.role)).toEqual(["system", "assistant"]);
 		});
 
-		it("throws when last message is assistant", async () => {
+		it("continues a trailing assistant message as its prefill", async () => {
 			const faux = createFauxRegistration();
 			const model = faux.getModel();
+			let requestRoles: string[] = [];
+			faux.setResponses([
+				(context) => {
+					requestRoles = context.messages.map((message) => message.role);
+					return fauxAssistantMessage(" world");
+				},
+			]);
 			const agent = new Agent({
 				streamFn: streamSimple,
 				initialState: {
@@ -305,12 +322,16 @@ describe("Agent.continue() with faux provider", () => {
 					totalTokens: 0,
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				},
-				stopReason: "stop",
+				stopReason: "error",
+				errorMessage: "429 rate limited",
 				timestamp: Date.now(),
 			};
 			agent.state.messages = [assistantMessage];
 
-			await expect(agent.continue()).rejects.toThrow("Cannot continue from message role: assistant");
+			await agent.continue();
+
+			expect(requestRoles).toEqual(["assistant"]);
+			expect(agent.state.messages.map((message) => message.role)).toEqual(["assistant", "assistant"]);
 		});
 	});
 

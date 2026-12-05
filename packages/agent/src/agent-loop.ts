@@ -71,10 +71,11 @@ export function agentLoop(
 
 /**
  * Continue an agent loop from the current context without adding a new message.
- * Used for retries - context already has user message or tool results.
+ * Used for retries - context already has user message or tool results - and for continuing a
+ * reply, where a trailing assistant message is the prefill the provider continues.
  *
- * **Important:** The last message in context must convert to a `user` or `toolResult` message
- * via `convertToLlm`. If it doesn't, the LLM provider will reject the request.
+ * **Important:** The last message in context must convert to a `user`, `toolResult`, or `assistant`
+ * message via `convertToLlm`. If it doesn't, the LLM provider will reject the request.
  * This cannot be validated here since `convertToLlm` is only called once per turn.
  */
 export function agentLoopContinue(
@@ -85,10 +86,6 @@ export function agentLoopContinue(
 ): EventStream<AgentEvent, AgentMessage[]> {
 	if (context.messages.length === 0) {
 		throw new Error("Cannot continue: no messages in context");
-	}
-
-	if (context.messages[context.messages.length - 1].role === "assistant") {
-		throw new Error("Cannot continue from message role: assistant");
 	}
 
 	const stream = createAgentStream();
@@ -134,6 +131,10 @@ export async function runAgentLoop(
 	return newMessages;
 }
 
+/**
+ * Continue from the existing transcript without adding a message. A trailing assistant message is
+ * the prefill of a reply; the provider continues it from where it stopped.
+ */
 export async function runAgentLoopContinue(
 	context: AgentContext,
 	config: AgentLoopConfig,
@@ -143,10 +144,6 @@ export async function runAgentLoopContinue(
 ): Promise<AgentMessage[]> {
 	if (context.messages.length === 0) {
 		throw new Error("Cannot continue: no messages in context");
-	}
-
-	if (context.messages[context.messages.length - 1].role === "assistant") {
-		throw new Error("Cannot continue from message role: assistant");
 	}
 
 	const newMessages: AgentMessage[] = [];

@@ -3506,6 +3506,11 @@ export class InteractiveMode {
 				await this.handleRetryCommand();
 				return;
 			}
+			if (text === "/continue") {
+				this.editor.setText("");
+				await this.handleContinueCommand();
+				return;
+			}
 			if (text === "/trust") {
 				this.showTrustSelector();
 				this.editor.setText("");
@@ -5874,6 +5879,14 @@ export class InteractiveMode {
 				if (!this.editor.getText().trim()) this.editor.setText(lastUserMessageText);
 				throw error;
 			}
+		} catch (error: unknown) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private async handleContinueCommand(): Promise<void> {
+		try {
+			await this.session.continueLastResponse();
 		} catch (error: unknown) {
 			this.showError(error instanceof Error ? error.message : String(error));
 		}

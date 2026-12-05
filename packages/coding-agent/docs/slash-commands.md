@@ -26,6 +26,7 @@ Extensions, prompt templates, and skills can add commands. The command menu in P
 | `/session` | Show current session information and statistics |
 | `/tree` | Navigate the session tree |
 | `/retry` | Rewind to the last user message and retry the response |
+| `/continue` | Continue the last response, or make the model respond to the current context |
 | `/fork` | Create a new session from an earlier user message |
 | `/clone` | Duplicate the current session at its current position |
 | `/compact [instructions]` | Compact the current context, optionally with custom instructions |

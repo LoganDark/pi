@@ -84,6 +84,70 @@ function downgradeUnsupportedImages<TApi extends Api>(messages: Message[], model
 }
 
 /**
+ * Fold interrupted responses (a stream that ended with `error` or `aborted`) into the conversation.
+ * Their text is what the model had written before the stream ended:
+ *
+ * - A response that ends the transcript is the prefill of a continuation request, replayed as the
+ *   trailing assistant message the provider continues from.
+ * - A response directly followed by an assistant message was continued, so its text belongs to that
+ *   message; the provider then sees one assistant turn instead of two in a row. Consecutive
+ *   interrupted responses are the same reply in several attempts and are joined.
+ * - A response followed by anything else was abandoned and is dropped, as before.
+ *
+ * Only text is replayed: an interrupted stream's thinking has no usable signature, and its tool
+ * calls have no results.
+ */
+function foldInterruptedResponses(messages: Message[]): Message[] {
+	const folded: Message[] = [];
+	// The interrupted response whose text waits for the message that continues it.
+	let interrupted: { message: AssistantMessage; text: TextContent[] } | undefined;
+	for (const message of messages) {
+		if (message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")) {
+			const text = message.content.flatMap((block): TextContent[] =>
+				block.type === "text" && block.text.trim().length > 0 ? [{ type: "text", text: block.text }] : [],
+			);
+			if (text.length > 0) interrupted = { message, text: [...(interrupted?.text ?? []), ...text] };
+			continue;
+		}
+		if (message.role !== "assistant" || !interrupted) {
+			interrupted = undefined;
+			folded.push(message);
+			continue;
+		}
+		// A message's thinking blocks stay first, so the interrupted text follows them.
+		let index = 0;
+		while (message.content[index]?.type === "thinking") index++;
+		folded.push({
+			...message,
+			content: [...message.content.slice(0, index), ...interrupted.text, ...message.content.slice(index)],
+		});
+		interrupted = undefined;
+	}
+	if (interrupted) folded.push({ ...interrupted.message, content: interrupted.text });
+	return folded;
+}
+
+/**
+ * End a trailing assistant message at its last non-whitespace character. Anthropic rejects a
+ * prefill that ends with whitespace, and the message is the prefill whenever it ends the
+ * transcript.
+ */
+function trimPrefillTrailingWhitespace(messages: Message[]): Message[] {
+	const last = messages[messages.length - 1];
+	if (last?.role !== "assistant") return messages;
+	for (let index = last.content.length - 1; index >= 0; index--) {
+		const block = last.content[index];
+		if (block.type !== "text") continue;
+		const text = block.text.trimEnd();
+		if (text.length === 0 || text === block.text) return messages;
+		const content = [...last.content];
+		content[index] = { type: "text", text };
+		return [...messages.slice(0, -1), { ...last, content }];
+	}
+	return messages;
+}
+
+/**
  * Normalize tool call ID for cross-provider compatibility.
  * OpenAI Responses API generates IDs that are 450+ chars with special characters like `|`.
  * Anthropic APIs require IDs matching ^[a-zA-Z0-9_-]+$ (max 64 chars).
@@ -98,7 +162,8 @@ export function transformMessages<TApi extends Api>(
 	// Normalize null/undefined content from untyped callers (custom tools, hand-built
 	// histories, old session files) so downstream code can rely on the type contract.
 	const normalizedMessages = messages.map((msg) => (msg.content == null ? { ...msg, content: [] } : msg));
-	const imageAwareMessages = downgradeUnsupportedImages(normalizedMessages, model);
+	const continuedMessages = trimPrefillTrailingWhitespace(foldInterruptedResponses(normalizedMessages));
+	const imageAwareMessages = downgradeUnsupportedImages(continuedMessages, model);
 
 	// First pass: transform messages (unsupported image downgrade, thinking blocks, tool call ID normalization)
 	const transformed = imageAwareMessages.map((msg) => {
@@ -213,15 +278,7 @@ export function transformMessages<TApi extends Api>(
 			// If we have pending orphaned tool calls from a previous assistant, insert synthetic results now
 			closePendingToolCalls();
 
-			// Skip errored/aborted assistant messages entirely.
-			// These are incomplete turns that shouldn't be replayed:
-			// - May have partial content (reasoning without message, incomplete tool calls)
-			// - Replaying them can cause API errors (e.g., OpenAI "reasoning without following item")
-			// - The model should retry from the last valid state
 			const assistantMsg = msg as AssistantMessage;
-			if (assistantMsg.stopReason === "error" || assistantMsg.stopReason === "aborted") {
-				continue;
-			}
 
 			// Track tool calls from this assistant message
 			const toolCalls = assistantMsg.content.filter((b) => b.type === "toolCall") as ToolCall[];

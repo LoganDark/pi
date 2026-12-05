@@ -389,14 +389,18 @@ export class Agent {
 		await this.runPromptMessages(messages);
 	}
 
-	/** Continue from the current transcript. The last message must be a user or tool-result message. */
+	/**
+	 * Continue from the current transcript without adding a message. Queued messages take
+	 * precedence; otherwise the loop requests a response to the transcript as it is: a trailing
+	 * assistant message is the prefill the model continues, anything else is answered in turn.
+	 */
 	async continue(): Promise<void> {
 		if (this.activeRun) {
 			throw new Error("Agent is already processing. Wait for completion before continuing.");
 		}
 
 		const lastMessage = this._state.messages[this._state.messages.length - 1];
-		if (!lastMessage || this._state.messages.every((message) => message.role === "system")) {
+		if (!lastMessage) {
 			throw new Error("No messages to continue from");
 		}
 
@@ -412,8 +416,6 @@ export class Agent {
 				await this.runPromptMessages(queuedFollowUps);
 				return;
 			}
-
-			throw new Error("Cannot continue from message role: assistant");
 		}
 
 		await this.runContinuation();

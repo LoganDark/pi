@@ -170,18 +170,24 @@ selected input events
 
 ### continue() and queued input
 
-`continue()` retains its existing queue behavior. Empty and system-only transcripts reject without consuming queues. A non-assistant tail continues from existing context: steering is polled at startup, while follow-up input waits until the response naturally stops.
+`continue()` retains its existing queue behavior. An empty transcript rejects without consuming queues. Any other transcript is sent as it is: a non-assistant tail continues from existing context, and a transcript that has only a system prompt is answered. Steering is polled at startup, while follow-up input waits until the response naturally stops.
 
 ```typescript
 agent.followUp({ role: "user", content: "After the retry", timestamp: Date.now() });
 await agent.continue(); // The first request retries the existing user/toolResult tail.
 ```
 
-An assistant tail cannot be sent directly, so `continue()` falls back to one queued steering batch, then one queued follow-up batch. Queue mode still controls whether that selected batch contains one message or all messages:
+An assistant tail is the prefill of a reply to continue, so without queued input the provider continues it from where it stopped, whether the reply was cut off or ended early:
+
+```typescript
+await agent.continue(); // The trailing assistant message is continued as its prefill.
+```
+
+Queued input takes precedence: one queued steering batch, then one queued follow-up batch. Queue mode still controls whether that selected batch contains one message or all messages:
 
 ```typescript
 agent.steer({ role: "user", content: "Continue from here", timestamp: Date.now() });
-await agent.continue(); // Uses the queued message only because the tail is assistant.
+await agent.continue(); // Uses the queued message instead of continuing the assistant message.
 ```
 
 ### Event Types
@@ -334,7 +340,7 @@ await agent.prompt("What's in this image?", [
 // AgentMessage directly
 await agent.prompt({ role: "user", content: "Hello", timestamp: Date.now() });
 
-// Continue existing non-assistant input; an assistant tail may use queued input as fallback
+// Continue from the existing transcript; a trailing assistant message is continued as its prefill
 await agent.continue();
 ```
 

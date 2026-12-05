@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Changed `continue()` to request a response to the transcript as it is: a trailing assistant message is continued as its prefill instead of throwing, and a transcript that has only a system prompt is answered. Only an empty transcript rejects; queued messages still take precedence
+
 ### Added
 
 - Added `serializesWith` and `serializes` to `AgentTool`. `serializesWith` names the tools whose calls must not overlap with this tool's calls: those calls run one at a time in assistant source order, while the rest of the batch stays concurrent. The relation is symmetric, and a tool that lists its own name orders its sibling calls. `serializes: true` serializes the tool with every other call of its message, the boolean form of a per-tool `executionMode: "sequential"`

@@ -41,12 +41,15 @@ Pi stores entries as a tree, so returning to an earlier point does not erase the
 |---|---|---|
 | `/tree` | Moves within the current session file | Related alternatives should stay together |
 | `/retry` | Rewinds to the last user message and sends it again | The model misunderstood a message and another response may be better |
+| `/continue` | Continues the last response, or makes the model respond to the current context | The response was cut off or ended early, or the system prompt should make the model act without a user message |
 | `/fork` | Creates a new session from an earlier user message | The alternative should become separate work |
 | `/clone` | Copies the active branch into a new session | You want a separate copy of the current state |
 
 In `/tree`, select a user message to put its text back in the editor. Edit and submit it to create another branch. Selecting an assistant response or another entry continues after that entry with an empty editor.
 
 `/retry` removes everything after the last user message from the active branch and generates a new response to that message. The user message itself stays, and the previous response remains in the session file on the abandoned branch.
+
+`/continue` sends the current context to the model without adding a user message. When the context ends with an assistant response, that response stays in the transcript and is the message the next request continues from, so the answer is not generated twice. Use it after an upstream error or rate limit cut a response short, or when the model ended its response instead of calling the tool it was about to call. When the context does not end with an assistant response, the model answers it as it is: a pending user message gets the response it never received, and a session that has only a system prompt is answered too. Providers that support prefilled assistant messages continue the text directly; others see it as the last thing the model wrote.
 
 When you leave a branch, Pi can summarize it and attach that summary to the branch you enter. This preserves relevant work from the abandoned path without including every message from it.
 

@@ -1283,9 +1283,9 @@ if (response.stopReason === 'aborted') {
 }
 ```
 
-### Continuing After Abort
+### Continuing a Response
 
-Aborted messages can be added to the conversation context and continued in subsequent requests:
+A trailing assistant message is the prefill of a continuation request: leave it as the last message and the next request continues it from where it stopped, without adding a user message. That works both for a response that was cut off and for one that ended early:
 
 ```typescript
 const context = {
@@ -1300,13 +1300,14 @@ setTimeout(() => controller1.abort(), 2000);
 
 const partial = await models.complete(model, context, { signal: controller1.signal });
 
-// Add the partial response to context
+// The partial response is the prefill of the continuation request
 context.messages.push(partial);
-context.messages.push({ role: 'user', content: 'Please continue', timestamp: Date.now() });
-
-// Continue the conversation
 const continuation = await models.complete(model, context);
 ```
+
+The trailing assistant message is trimmed at its last non-whitespace character, because Anthropic rejects a prefill that ends with whitespace.
+
+Only the text of an interrupted response (a stream that ended with `stopReason` `error` or `aborted`) is replayed; its thinking blocks have no usable signature and its tool calls have no results. When an interrupted response is followed directly by an assistant message, the reply that continued it, the text is folded into that message. Otherwise the failed turn is dropped.
 
 ### Debugging Provider Payloads
 

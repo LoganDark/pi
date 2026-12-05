@@ -942,11 +942,8 @@ describe("Agent", () => {
 		expect(callbackContextRoles).toEqual(["system", "user", "assistant", "toolResult"]);
 	});
 
-	it.each([
-		{ name: "empty", messages: [] },
-		{ name: "system-only", messages: [{ role: "system" as const, content: "system only", timestamp: 1 }] },
-	])("rejects a queued continuation from $name context without draining queues", async ({ messages }) => {
-		const agent = new Agent({ initialState: { messages }, streamFn: unusedStreamFunction });
+	it("rejects a queued continuation from an empty context without draining queues", async () => {
+		const agent = new Agent({ initialState: { messages: [] }, streamFn: unusedStreamFunction });
 		const steering = createUserMessage("steering");
 		const followUp = createUserMessage("follow-up");
 		agent.steer(steering);
@@ -956,6 +953,26 @@ describe("Agent", () => {
 		expect(agent.peekQueuedMessages()).toEqual([steering]);
 		agent.clearSteeringQueue();
 		expect(agent.peekQueuedMessages()).toEqual([followUp]);
+	});
+
+	it("answers a transcript that has only a system prompt", async () => {
+		const requests: string[][] = [];
+		const agent = new Agent({
+			initialState: { messages: [{ role: "system", content: "system only", timestamp: 1 }] },
+			streamFn: (_model, context) => {
+				requests.push(context.messages.map((message) => message.role));
+				const stream = createAssistantMessageEventStream();
+				queueMicrotask(() =>
+					stream.push({ type: "done", reason: "stop", message: createAssistantMessage("done") }),
+				);
+				return stream;
+			},
+		});
+
+		await agent.continue();
+
+		expect(requests).toEqual([["system"]]);
+		expect(agent.state.messages.map((message) => message.role)).toEqual(["system", "assistant"]);
 	});
 
 	it.each([
