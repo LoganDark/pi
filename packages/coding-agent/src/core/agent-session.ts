@@ -130,6 +130,7 @@ import {
 	getLatestCompactionEntry,
 	type SessionEntry,
 	SessionManager,
+	type SessionMessageEntry,
 	type SessionProjection,
 } from "./session-manager.ts";
 import {
@@ -1352,6 +1353,15 @@ export class AgentSession {
 		return undefined;
 	}
 
+	private _findLastUserMessageEntry(): (SessionMessageEntry & { message: UserMessage }) | undefined {
+		return this.sessionManager
+			.getBranch()
+			.findLast(
+				(entry): entry is SessionMessageEntry & { message: UserMessage } =>
+					entry.type === "message" && entry.message.role === "user",
+			);
+	}
+
 	private _replaceMessageInPlace(target: AgentMessage, replacement: AgentMessage): void {
 		// Agent-core stores the finalized message object in its state before emitting message_end.
 		// SessionManager persistence happens later in _handleAgentEvent() with event.message.
@@ -1954,13 +1964,18 @@ export class AgentSession {
 	 * messages sent while before_agent_start handlers run are queued into this run instead of
 	 * starting another, and an abort requested meanwhile aborts the run as soon as it exists.
 	 * @param onStarted Called once the run's messages are prepared, before the first request.
+	 * @param options.continueFromTranscript Start from the existing transcript instead of appending a starting message.
 	 */
-	private async _startRun(trigger: BeforeAgentStartTrigger, onStarted?: () => void): Promise<void> {
+	private async _startRun(
+		trigger: BeforeAgentStartTrigger,
+		onStarted?: () => void,
+		options: { continueFromTranscript?: boolean } = {},
+	): Promise<void> {
 		this._isAgentRunActive = true;
 		this._agentRunAbortRequested = false;
 		let messages: AgentMessage[];
 		try {
-			messages = await this._prepareRun(trigger);
+			messages = await this._prepareRun(trigger, { includeStartingMessage: !options.continueFromTranscript });
 		} catch (error) {
 			this._isAgentRunActive = false;
 			this._flushPendingBashMessages();
@@ -1981,7 +1996,11 @@ export class AgentSession {
 		// are dropped, so a tool that never registers does not stay pending.
 		this._pendingToolNames.clear();
 		try {
-			await this.agent.prompt(messages);
+			if (options.continueFromTranscript && messages.length === 0) {
+				await this.agent.continue();
+			} else {
+				await this.agent.prompt(messages);
+			}
 			while (!this._agentRunAbortRequested) {
 				if (await this._handlePostAgentRun()) {
 					if (this._agentRunAbortRequested) break;
@@ -2006,9 +2025,13 @@ export class AgentSession {
 	 * Prepare a run and return its starting messages: compact first when needed, emit
 	 * before_agent_start, apply the run's prompt options and tool loadout, and build the starting
 	 * message followed by pending nextTurn messages (consumed here) and handler messages, with a
-	 * system patch first when the prompt changed.
+	 * system patch first when the prompt changed. Omits the starting message when
+	 * `includeStartingMessage` is false, for a run that continues the existing transcript.
 	 */
-	private async _prepareRun(trigger: BeforeAgentStartTrigger): Promise<AgentMessage[]> {
+	private async _prepareRun(
+		trigger: BeforeAgentStartTrigger,
+		options: { includeStartingMessage: boolean } = { includeStartingMessage: true },
+	): Promise<AgentMessage[]> {
 		// Check if we need to compact before sending (catches aborted responses).
 		// The starting message is sent below, so do not call agent.continue() here.
 		const lastAssistant = this._findLastAssistantMessage();
@@ -2027,19 +2050,21 @@ export class AgentSession {
 		if (!handlerEditedTools) result.systemPromptOptions.selectedTools = this.getActiveToolNames();
 
 		const messages: AgentMessage[] = [];
-		if (trigger.messageType === "custom") {
-			messages.push(trigger.message);
-		} else {
-			// Normalize images after before_agent_start so extension-driven model selection
-			// determines the resize profile used for the request and history.
-			const normalized = await this._normalizePromptImages(trigger.images);
-			const text =
-				normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
-			messages.push({
-				role: "user",
-				content: [{ type: "text", text }, ...normalized.images],
-				timestamp: Date.now(),
-			});
+		if (options.includeStartingMessage) {
+			if (trigger.messageType === "custom") {
+				messages.push(trigger.message);
+			} else {
+				// Normalize images after before_agent_start so extension-driven model selection
+				// determines the resize profile used for the request and history.
+				const normalized = await this._normalizePromptImages(trigger.images);
+				const text =
+					normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
+				messages.push({
+					role: "user",
+					content: [{ type: "text", text }, ...normalized.images],
+					timestamp: Date.now(),
+				});
+			}
 		}
 		// Inject any pending "nextTurn" messages as context alongside the starting message
 		messages.push(...this._pendingNextTurnMessages);
@@ -2254,7 +2279,11 @@ export class AgentSession {
 			return undefined;
 		}
 
-		// Validate model
+		await this._assertPromptReady();
+		return { messageType: "user", prompt: expandedText, images: currentImages };
+	}
+
+	private async _assertPromptReady(): Promise<void> {
 		if (!this.model) {
 			throw new Error(formatNoModelSelectedMessage());
 		}
@@ -2273,8 +2302,6 @@ export class AgentSession {
 			}
 			throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
 		}
-
-		return { messageType: "user", prompt: expandedText, images: currentImages };
 	}
 
 	/**
@@ -4332,6 +4359,74 @@ export class AgentSession {
 				this._branchSummaryAbortController = undefined;
 			}
 			this._resolveIdleWaitIfIdle();
+		}
+	}
+
+	/**
+	 * Rewind to the last user message on the current branch, removing everything after it but
+	 * keeping the message itself. Returns its text so a caller can restore it if the new response
+	 * cannot start, or undefined when the branch has no user message.
+	 */
+	async rewindLastUserMessage(): Promise<string | undefined> {
+		this._assertCanRetry();
+
+		const lastUserEntry = this._findLastUserMessageEntry();
+		if (!lastUserEntry) return undefined;
+
+		const oldLeafId = this.sessionManager.getLeafId();
+		if (lastUserEntry.id !== oldLeafId) {
+			this.sessionManager.branch(lastUserEntry.id);
+			this._refreshFinalizedContext();
+			this._restoreToolsFromTranscript();
+			await this._extensionRunner.emit({
+				type: "session_tree",
+				newLeafId: lastUserEntry.id,
+				oldLeafId,
+			});
+		}
+
+		return contentText(lastUserEntry.message.content, "");
+	}
+
+	/**
+	 * Start a new response to the last user message on the current branch. Call
+	 * `rewindLastUserMessage()` first to discard the previous response.
+	 */
+	async continueLastUserMessage(): Promise<void> {
+		this._assertCanRetry();
+
+		const lastUserEntry = this._findLastUserMessageEntry();
+		if (!lastUserEntry) {
+			throw new Error("No user message to retry");
+		}
+
+		const content = lastUserEntry.message.content;
+		const images =
+			typeof content === "string"
+				? undefined
+				: content.filter((part): part is ImageContent => part.type === "image");
+		const trigger: BeforeAgentStartTrigger = {
+			messageType: "user",
+			prompt: contentText(content, ""),
+			images: images && images.length > 0 ? images : undefined,
+		};
+
+		// Reserve the context through the auth check so another prompt cannot start meanwhile.
+		this._promptPreflightCount++;
+		try {
+			await this._assertPromptReady();
+		} finally {
+			this._promptPreflightCount--;
+		}
+		await this._startRun(trigger, undefined, { continueFromTranscript: true });
+	}
+
+	private _assertCanRetry(): void {
+		if (this.isStreaming || this._promptPreflightCount > 0) {
+			throw new Error("Wait for the current response to finish before retrying.");
+		}
+		if (this.isCompacting) {
+			throw new Error("Wait for the current compaction or tree navigation to finish before retrying.");
 		}
 	}
 

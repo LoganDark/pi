@@ -25,6 +25,7 @@ Extensions, prompt templates, and skills can add commands. The command menu in P
 | `/name [name]` | Set the session display name, or show the current name when omitted |
 | `/session` | Show current session information and statistics |
 | `/tree` | Navigate the session tree |
+| `/retry` | Rewind to the last user message and retry the response |
 | `/fork` | Create a new session from an earlier user message |
 | `/clone` | Duplicate the current session at its current position |
 | `/compact [instructions]` | Compact the current context, optionally with custom instructions |

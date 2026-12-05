@@ -3501,6 +3501,11 @@ export class InteractiveMode {
 				this.editor.setText("");
 				return;
 			}
+			if (text === "/retry") {
+				this.editor.setText("");
+				await this.handleRetryCommand();
+				return;
+			}
 			if (text === "/trust") {
 				this.showTrustSelector();
 				this.editor.setText("");
@@ -5836,6 +5841,39 @@ export class InteractiveMode {
 
 			this.editor.setText("");
 			this.showStatus("Cloned to new session");
+		} catch (error: unknown) {
+			this.showError(error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private async handleRetryCommand(): Promise<void> {
+		if (this.session.isStreaming) {
+			this.restoreQueuedMessagesToEditor();
+			await this.session.abort();
+		}
+		if (this.session.isCompacting) {
+			this.showError("Wait for the current compaction or tree navigation to finish before retrying.");
+			return;
+		}
+
+		try {
+			const lastUserMessageText = await this.session.rewindLastUserMessage();
+			if (lastUserMessageText === undefined) {
+				this.showStatus("No user message to retry");
+				return;
+			}
+
+			this.chatContainer.clear();
+			this.renderInitialMessages();
+			this.ui.requestRender();
+
+			try {
+				await this.session.continueLastUserMessage();
+			} catch (error: unknown) {
+				// Keep the message editable when the new response could not start, for example without auth.
+				if (!this.editor.getText().trim()) this.editor.setText(lastUserMessageText);
+				throw error;
+			}
 		} catch (error: unknown) {
 			this.showError(error instanceof Error ? error.message : String(error));
 		}

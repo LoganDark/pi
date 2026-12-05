@@ -40,10 +40,13 @@ Pi stores entries as a tree, so returning to an earlier point does not erase the
 | Action | Result | Use it when |
 |---|---|---|
 | `/tree` | Moves within the current session file | Related alternatives should stay together |
+| `/retry` | Rewinds to the last user message and sends it again | The model misunderstood a message and another response may be better |
 | `/fork` | Creates a new session from an earlier user message | The alternative should become separate work |
 | `/clone` | Copies the active branch into a new session | You want a separate copy of the current state |
 
 In `/tree`, select a user message to put its text back in the editor. Edit and submit it to create another branch. Selecting an assistant response or another entry continues after that entry with an empty editor.
+
+`/retry` removes everything after the last user message from the active branch and generates a new response to that message. The user message itself stays, and the previous response remains in the session file on the abandoned branch.
 
 When you leave a branch, Pi can summarize it and attach that summary to the branch you enter. This preserves relevant work from the abandoned path without including every message from it.
 
