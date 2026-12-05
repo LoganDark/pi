@@ -231,6 +231,33 @@ describe("text tool calling prompt", () => {
 		expect(text).toContain("- read: Read a file.");
 		expect(text).toContain('"path":{"type":"string"}');
 	});
+
+	it("explains the exact fence tag and rejects language-tagged blocks", () => {
+		const text = renderTextToolInstructions([readTool]);
+		expect(text).toContain("The fence tag is always exactly `tool_call`");
+		expect(text).toContain("The body is always one JSON object");
+		expect(text).toContain('"name": the tool name');
+		expect(text).toContain('"arguments": a JSON object');
+		expect(text).toContain("Do not tag the fence with `bash`, `sh`, or another language name");
+	});
+
+	it("shows a bash command as the bash tool's command argument", () => {
+		const text = renderTextToolInstructions([
+			readTool,
+			{
+				name: "bash",
+				description: "Run a shell command.",
+				parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+			},
+		]);
+		expect(text).toContain("do not write a bash code block");
+		expect(text).toContain('{"name": "bash", "arguments": {"command": "ls -la"}}');
+	});
+
+	it("omits the bash example when bash is not declared", () => {
+		const text = renderTextToolInstructions([readTool]);
+		expect(text).not.toContain('{"name": "bash"');
+	});
 });
 
 describe("OpenRouter catalog", () => {

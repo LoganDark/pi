@@ -39,23 +39,39 @@ export function renderTextToolInstructions(tools: readonly Tool[]): string {
 			? tools
 					.map(
 						(tool) =>
-							`- ${tool.name}: ${oneLine(tool.description)}\n  Parameters: ${JSON.stringify(tool.parameters)}`,
+							`- ${tool.name}: ${oneLine(tool.description)}\n  arguments JSON Schema: ${JSON.stringify(tool.parameters)}`,
 					)
 					.join("\n")
 			: "- (no tools are available)";
+	const hasBash = tools.some((tool) => tool.name === "bash");
 	return [
 		"<tool_calling>",
-		"This model has no native tool calling. To call a tool, end your answer with one fenced block per call:",
+		"This model has no native tool calling. To call a tool, end your answer with one fenced block per call.",
+		"",
+		"The fence tag is always exactly `tool_call`, not a programming language and not the tool name:",
 		"",
 		`${FENCE}${CALL_FENCE_TAG}`,
 		'{"name": "read", "arguments": {"path": "src/index.ts"}}',
 		FENCE,
 		"",
-		'- "arguments" must be a JSON object matching the tool\'s parameters.',
-		"- Emit a block only when you need the tool; then stop and wait. The result arrives as",
-		'  <tool_result name="read">…</tool_result>, with error="true" when it failed.',
-		"- You may emit several blocks in one answer; they run in order.",
-		"- Never invent tools. If you need something the tools cannot do, say so.",
+		"The body is always one JSON object with exactly two properties:",
+		'- "name": the tool name, copied exactly from the available tools.',
+		'- "arguments": a JSON object matching that tool\'s arguments schema.',
+		"",
+		...(hasBash
+			? [
+					"To run a shell command, call the bash tool; do not write a bash code block:",
+					"",
+					`${FENCE}${CALL_FENCE_TAG}`,
+					'{"name": "bash", "arguments": {"command": "ls -la"}}',
+					FENCE,
+					"",
+				]
+			: []),
+		"- Do not tag the fence with `bash`, `sh`, or another language name. A code block tagged with a language is not a tool call and no tool runs.",
+		'- Emit a block only when you need the tool, then stop and wait: the result comes back as <tool_result name="read">…</tool_result>, with error="true" when it failed.',
+		"- Several blocks in one answer are executed in order.",
+		"- Never invent tools. If the tools cannot do what is needed, say so instead.",
 		"",
 		"Available tools:",
 		catalogue,
