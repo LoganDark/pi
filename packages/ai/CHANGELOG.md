@@ -4,7 +4,7 @@
 
 ### Added
 
-- Added `compat.toolCalling` to the `openai-completions` API. `"text"` omits tool fields, advertises a fenced `tool_call` protocol through `renderTextToolInstructions()`, parses emulated calls from the response with `parseTextToolCalls()`, replays tool results as `<tool_result>` text, and keeps ordinary `ToolCall` blocks for the agent loop. `"none"` omits tool fields without advertising or parsing the protocol. The OpenRouter catalog now lists tool-less chat models with `toolCalling: "text"` instead of dropping them
+- Added `compat.toolCalling` to the `openai-completions` and `anthropic-messages` APIs. `"text"` omits tool fields, advertises a fenced `tool_call` protocol through `renderTextToolInstructions()`, parses emulated calls from the response with `parseTextToolCalls()`, replays tool results as `<tool_result>` text, and keeps ordinary `ToolCall` blocks for the agent loop. `"none"` omits tool fields without advertising or parsing the protocol. The OpenRouter catalog now lists tool-less chat models with `toolCalling: "text"` instead of dropping them
 
 ### Fixed
 

@@ -72,9 +72,6 @@ export function buildOpenRouterCatalog(
 		const thinkingLevelMap = getOpenRouterThinkingLevelMap(model.reasoning);
 		// Includes the `~anthropic/claude-*-latest` aliases, which OpenRouter's Messages endpoint accepts.
 		const useAnthropicMessages = /^~?anthropic\//.test(model.id) && !model.id.endsWith(":batch");
-		// Text tool calling is implemented for the openai-completions transport; a tool-less Messages model stays out
-		// until that transport adopts the protocol too.
-		if (!supportsTools && useAnthropicMessages) continue;
 		const base = {
 			type: "chat" as const,
 			id: model.id,
@@ -88,7 +85,12 @@ export function buildOpenRouterCatalog(
 			maxTokens: model.top_provider?.max_completion_tokens || 4096,
 		};
 		if (useAnthropicMessages) {
-			chat.push({ ...base, api: "anthropic-messages", baseUrl: "https://openrouter.ai/api" });
+			chat.push({
+				...base,
+				api: "anthropic-messages",
+				baseUrl: "https://openrouter.ai/api",
+				...(supportsTools ? {} : { compat: { toolCalling: "text" as const } }),
+			});
 		} else {
 			chat.push({
 				...base,

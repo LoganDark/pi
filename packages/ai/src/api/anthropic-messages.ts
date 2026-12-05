@@ -55,6 +55,13 @@ import { type ServerSentEvent, SseDecoder } from "../utils/sse.ts";
 import { ToolCallArgumentsStream } from "../utils/streaming-json.ts";
 import { getSystemMessageText, renderSystemMessageUpdate } from "../utils/text.ts";
 import {
+	renderTextToolCall,
+	renderTextToolResult,
+	type TextToolCallStreamAction,
+	TextToolCallStreamParser,
+	type ToolCalling,
+} from "../utils/text-tool-calling.ts";
+import {
 	getCurrentTools,
 	getInitialSystemMessage,
 	resolveTranscript,
@@ -234,6 +241,7 @@ function shouldUseServerSideFallbackBeta(model: Model<"anthropic-messages">): bo
 function getAnthropicCompat(model: Model<"anthropic-messages">) {
 	const isOpenRouter = model.provider === "openrouter" || model.baseUrl.includes("openrouter.ai");
 	return {
+		toolCalling: model.compat?.toolCalling ?? "native",
 		supportsEagerToolInputStreaming: model.compat?.supportsEagerToolInputStreaming ?? true,
 		supportsLongCacheRetention: model.compat?.supportsLongCacheRetention ?? true,
 		sendSessionAffinityHeaders: model.compat?.sendSessionAffinityHeaders ?? isOpenRouter,
@@ -461,6 +469,8 @@ function recordThreadReply(
 		isOAuth,
 		undefined,
 		allowEmptySignature,
+		undefined,
+		getAnthropicCompat(model).toolCalling,
 	).messages.filter((message) => message.role === "assistant");
 	const prefix = [...params.messages, ...reply];
 	setThreadState(thread.sessionId, {
@@ -828,6 +838,70 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 			await options?.onResponse?.({ status: response.status, headers: headersToRecord(response.headers) }, model);
 			stream.push({ type: "start", partial: output });
 
+			const textToolCallParser = compat.toolCalling === "text" ? new TextToolCallStreamParser() : undefined;
+			let textToolCallCount = 0;
+			let emulatedTextBlock: TextContent | null = null;
+			const ensureEmulatedTextBlock = () => {
+				if (!emulatedTextBlock) {
+					emulatedTextBlock = { type: "text", text: "" };
+					output.content.push(emulatedTextBlock);
+					stream.push({
+						type: "text_start",
+						contentIndex: output.content.length - 1,
+						partial: output,
+					});
+				}
+				return emulatedTextBlock;
+			};
+			const finishEmulatedTextBlock = () => {
+				if (!emulatedTextBlock) return;
+				stream.push({
+					type: "text_end",
+					contentIndex: output.content.indexOf(emulatedTextBlock),
+					content: emulatedTextBlock.text,
+					partial: output,
+				});
+				emulatedTextBlock = null;
+			};
+			const applyTextToolCallActions = (actions: readonly TextToolCallStreamAction[]) => {
+				for (const action of actions) {
+					if (action.type === "text") {
+						const block = ensureEmulatedTextBlock();
+						block.text += action.text;
+						stream.push({
+							type: "text_delta",
+							contentIndex: output.content.indexOf(block),
+							delta: action.text,
+							partial: output,
+						});
+						continue;
+					}
+					finishEmulatedTextBlock();
+					const block = action.toolCall;
+					output.content.push(block);
+					stream.push({
+						type: "toolcall_start",
+						contentIndex: output.content.length - 1,
+						partial: output,
+					});
+					if (action.argumentsText.length > 0) {
+						stream.push({
+							type: "toolcall_delta",
+							contentIndex: output.content.length - 1,
+							delta: action.argumentsText,
+							partial: output,
+						});
+					}
+					stream.push({
+						type: "toolcall_end",
+						contentIndex: output.content.length - 1,
+						toolCall: block,
+						partial: output,
+					});
+					textToolCallCount++;
+				}
+			};
+
 			// Stream state per Anthropic block index, kept off the content blocks so it never reaches partials.
 			const openBlocks = new Map<number, { contentIndex: number; arguments?: ToolCallArgumentsStream }>();
 			const openBlock = (anthropicIndex: number) => {
@@ -869,9 +943,14 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 						continue;
 					}
 					if (event.content_block.type === "text") {
-						output.content.push({ type: "text", text: event.content_block.text ?? "" });
-						openBlocks.set(event.index, { contentIndex: output.content.length - 1 });
-						stream.push({ type: "text_start", contentIndex: output.content.length - 1, partial: output });
+						if (textToolCallParser) {
+							const initialText = event.content_block.text ?? "";
+							if (initialText.length > 0) applyTextToolCallActions(textToolCallParser.append(initialText));
+						} else {
+							output.content.push({ type: "text", text: event.content_block.text ?? "" });
+							openBlocks.set(event.index, { contentIndex: output.content.length - 1 });
+							stream.push({ type: "text_start", contentIndex: output.content.length - 1, partial: output });
+						}
 					} else if (event.content_block.type === "thinking") {
 						output.content.push({
 							type: "thinking",
@@ -907,7 +986,9 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				} else if (event.type === "content_block_delta") {
 					const open = openBlock(event.index);
 					if (event.delta.type === "text_delta") {
-						if (open?.block.type === "text") {
+						if (textToolCallParser) {
+							applyTextToolCallActions(textToolCallParser.append(event.delta.text));
+						} else if (open?.block.type === "text") {
 							open.block.text += event.delta.text;
 							stream.push({
 								type: "text_delta",
@@ -1025,12 +1106,19 @@ export const stream: StreamFunction<"anthropic-messages", AnthropicOptions> = (
 				}
 			}
 
+			if (textToolCallParser) {
+				applyTextToolCallActions(textToolCallParser.finish());
+				finishEmulatedTextBlock();
+			}
 			if (options?.signal?.aborted) {
 				throw new Error("Request was aborted");
 			}
 
 			if (output.stopReason === "pending") {
 				throw new Error("Anthropic stream ended without a stop reason");
+			}
+			if (textToolCallCount > 0 && output.stopReason === "stop") {
+				output.stopReason = "toolUse";
 			}
 			if (output.stopReason === "aborted" || output.stopReason === "error") {
 				throw new Error(output.errorMessage || "An unknown error occurred");
@@ -1245,6 +1333,8 @@ function createClient(
 
 interface BetaFeatureFlags {
 	isOAuthToken: boolean;
+	/** How the model calls tools; text mode sends no tool fields and no tool betas. */
+	toolCalling: ToolCalling;
 	/** Tool changes are sent as native `tool_addition` / `tool_removal` blocks. */
 	nativeToolChanges: boolean;
 	/** The session uses message threads. */
@@ -1255,7 +1345,7 @@ function getBetaFeatures(
 	model: Model<"anthropic-messages">,
 	context: TranscriptContext,
 	options: AnthropicOptions | undefined,
-	{ isOAuthToken, nativeToolChanges, messageThreads }: BetaFeatureFlags,
+	{ isOAuthToken, toolCalling, nativeToolChanges, messageThreads }: BetaFeatureFlags,
 ): NonNullable<MessageCreateParamsStreaming["betas"]> {
 	let configuredFeatures: string | null | undefined;
 	for (const headers of [model.headers, options?.headers]) {
@@ -1277,7 +1367,9 @@ function getBetaFeatures(
 
 	const features: NonNullable<MessageCreateParamsStreaming["betas"]> = [];
 	if (isOAuthToken) features.push("claude-code-20250219", "oauth-2025-04-20");
-	if (shouldUseFineGrainedToolStreamingBeta(model, context)) features.push(FINE_GRAINED_TOOL_STREAMING_BETA);
+	if (toolCalling === "native" && shouldUseFineGrainedToolStreamingBeta(model, context)) {
+		features.push(FINE_GRAINED_TOOL_STREAMING_BETA);
+	}
 	if (
 		model.reasoning &&
 		options?.thinkingEnabled === true &&
@@ -1345,7 +1437,10 @@ function buildParams(
 	};
 	const initialTools = initialSystemMessage?.toolsAdded ?? [];
 	const nativeToolChanges =
-		compat.supportsMidConvoSystemMessages && compat.supportsMidConvoToolChanges && initialTools.length > 0;
+		compat.toolCalling === "native" &&
+		compat.supportsMidConvoSystemMessages &&
+		compat.supportsMidConvoToolChanges &&
+		initialTools.length > 0;
 	const thinkingDisabled =
 		model.reasoning && options?.thinkingEnabled === false && model.thinkingLevelMap?.off !== null;
 	// Effort cannot change between messages while thinking is disabled, so "off" sends no effort markers.
@@ -1356,11 +1451,13 @@ function buildParams(
 		cacheControl,
 		compat.allowEmptySignature,
 		effortMessages ? model.provider : undefined,
+		compat.toolCalling,
 		nativeToolChanges ? convertToolDefinitions : undefined,
 	);
 	const activeEffort = options?.effort ?? "high";
 	const betaFeatures = getBetaFeatures(model, context, options, {
 		isOAuthToken,
+		toolCalling: compat.toolCalling,
 		nativeToolChanges,
 		messageThreads: flags.messageThreads,
 	});
@@ -1410,16 +1507,18 @@ function buildParams(
 	}
 
 	const toolCacheControl = compat.supportsCacheControlOnTools ? cacheControl : undefined;
-	if (nativeToolChanges) {
-		// Initial tools stay active with the cache breakpoint on the last one, followed by the
-		// placeholder. The list never changes afterwards: later tools are defined by value in
-		// `tool_addition` blocks and withdrawn by `tool_removal`, so the cached prefix survives
-		// every tool change.
-		params.tools = [...convertToolDefinitions(initialTools, toolCacheControl), DEFERRED_TOOL_PLACEHOLDER];
-	} else {
-		const tools = getCurrentTools(context.messages);
-		if (tools.length > 0) {
-			params.tools = convertToolDefinitions(tools, toolCacheControl);
+	if (compat.toolCalling === "native") {
+		if (nativeToolChanges) {
+			// Initial tools stay active with the cache breakpoint on the last one, followed by the
+			// placeholder. The list never changes afterwards: later tools are defined by value in
+			// `tool_addition` blocks and withdrawn by `tool_removal`, so the cached prefix survives
+			// every tool change.
+			params.tools = [...convertToolDefinitions(initialTools, toolCacheControl), DEFERRED_TOOL_PLACEHOLDER];
+		} else {
+			const tools = getCurrentTools(context.messages);
+			if (tools.length > 0) {
+				params.tools = convertToolDefinitions(tools, toolCacheControl);
+			}
 		}
 	}
 
@@ -1466,7 +1565,7 @@ function buildParams(
 		}
 	}
 
-	if (options?.toolChoice) {
+	if (compat.toolCalling === "native" && options?.toolChoice) {
 		if (typeof options.toolChoice === "string") {
 			params.tool_choice = { type: options.toolChoice };
 		} else {
@@ -1507,6 +1606,7 @@ function convertMessages(
 	cacheControl?: CacheControlEphemeral,
 	allowEmptySignature = false,
 	managedProvider?: string,
+	toolCalling: ToolCalling = "native",
 	/** Converts tool definitions for native `tool_addition` blocks; undefined when tool changes are not native. */
 	convertToolDefinitions?: (tools: Tool[]) => BetaTool[],
 ): ConvertedAnthropicMessages {
@@ -1627,12 +1727,16 @@ function convertMessages(
 						});
 					}
 				} else if (block.type === "toolCall") {
-					blocks.push({
-						type: "tool_use",
-						id: block.id,
-						name: isOAuthToken ? toClaudeCodeName(block.name) : block.name,
-						input: block.arguments ?? {},
-					});
+					if (toolCalling === "native") {
+						blocks.push({
+							type: "tool_use",
+							id: block.id,
+							name: isOAuthToken ? toClaudeCodeName(block.name) : block.name,
+							input: block.arguments ?? {},
+						});
+					} else {
+						blocks.push({ type: "text", text: sanitizeSurrogates(renderTextToolCall(block)) });
+					}
 				}
 			}
 			if (blocks.length === 0) continue;
@@ -1651,6 +1755,22 @@ function convertMessages(
 				assistantLevels.set(messageIndex, msg.providerThinkingLevel);
 			}
 		} else if (msg.role === "toolResult") {
+			if (toolCalling !== "native") {
+				const blocks: ContentBlockParam[] = [];
+				let j = i;
+				while (j < transformedMessages.length && transformedMessages[j].role === "toolResult") {
+					const toolMsg = transformedMessages[j] as ToolResultMessage;
+					blocks.push({ type: "text", text: sanitizeSurrogates(renderTextToolResult(toolMsg)) });
+					for (const block of toolMsg.content) {
+						if (block.type === "image") blocks.push(convertImageBlock(block));
+					}
+					j++;
+				}
+				i = j - 1;
+				params.push({ role: "user", content: blocks });
+				continue;
+			}
+
 			// Collect all consecutive toolResult messages, needed for z.ai Anthropic endpoint.
 			const toolResults: ContentBlockParam[] = [];
 			// Anthropic rejects error tool results that contain anything but text, so their images follow

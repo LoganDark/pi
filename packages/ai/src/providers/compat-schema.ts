@@ -451,6 +451,13 @@ export const OpenAIResponsesCompatSchema = openObject(OpenAIResponsesCompatPrope
 });
 
 const AnthropicMessagesCompatProperties = {
+	toolCalling: opt(
+		union([stringLiteral("native"), stringLiteral("text"), stringLiteral("none")], {
+			description:
+				'How the model calls tools. "native" sends tool fields in requests. "text" omits tool fields, tells the model the fenced tool_call protocol in the system prompt, and parses those calls from its text. "none" omits tool fields and neither advertises nor parses the protocol, for chat-only models. Default: "native".',
+			default: "native",
+		}),
+	),
 	supportsEagerToolInputStreaming: opt(
 		bool({
 			description:
@@ -642,6 +649,13 @@ const ProviderCompatPropertyOverrides = {
 	sendSessionAffinityHeaders: optionalCompatBoolean({
 		description: "Whether to send session-affinity data from options.sessionId. Defaults are API-specific.",
 	}),
+	toolCalling: opt(
+		union([stringLiteral("native"), stringLiteral("text"), stringLiteral("none")], {
+			description:
+				'How the model calls tools. "native" sends tool fields in requests. "text" omits tool fields, tells the model the fenced tool_call protocol in the system prompt, and parses those calls from its text. "none" omits tool fields and neither advertises nor parses the protocol. Default: "native".',
+			default: "native",
+		}),
+	),
 } satisfies Properties;
 
 type UnionToIntersection<Union> = (Union extends unknown ? (value: Union) => void : never) extends (

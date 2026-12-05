@@ -153,7 +153,7 @@ Pi first clamps unsupported thinking levels, then merges model `samplingParams`,
 
 Compatibility settings should describe verified differences in the endpoint's request or response behavior. Do not enable them based only on an endpoint advertising OpenAI or Anthropic compatibility.
 
-For an endpoint without native tool support on `openai-completions`, set `compat.toolCalling` to `"text"`. Pi then sends no tool fields, describes a fenced `tool_call` protocol and the current tools in the system prompt, parses those calls from the response, and sends results back as `<tool_result>` text. `"none"` does the same for chat-only models, without advertising or parsing the protocol. A `before_provider_request` handler that adds tool fields back to the payload still produces the endpoint's tool-support error; Pi does not undo that rewrite.
+For an endpoint without native tool support on `openai-completions` or `anthropic-messages`, set `compat.toolCalling` to `"text"`. Pi then sends no tool fields, describes a fenced `tool_call` protocol and the current tools in the system prompt, parses those calls from the response, and sends results back as `<tool_result>` text. `"none"` does the same for chat-only models, without advertising or parsing the protocol. A `before_provider_request` handler that adds tool fields back to the payload still produces the endpoint's tool-support error; Pi does not undo that rewrite.
 
 <a id="use-classifier-models"></a>
 
